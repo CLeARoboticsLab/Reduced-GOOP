@@ -53,7 +53,7 @@ default_settings() = (;
     radius=1.0,                            # the ball's radius, in ‖·‖₂ of the offset δ
     rhos=[1.0, 0.1],                       # the stages; the first stages of the study's rho_schedule
     # One instance per class: its K and its trial number in the study.
-    instances=(; quadratic=(; num_levels=4, trial=1), nonquadratic=(; num_levels=3, trial=1)),
+    instances=(; quadratic=(; num_levels=6, trial=2), nonquadratic=(; num_levels=4, trial=2)),
     seed=1,                                # the starts' random stream (start_rng)
     tol_inner=1e-11,                       # a run stops at ‖K_ρ‖₂ < tol_inner
     max_inner_iters=1000,                  # t_max
@@ -202,6 +202,7 @@ function run(; overrides=(;))
     write(joinpath(directory, "run_info.txt"), "Local convergence study, $(Base.Libc.strftime("%Y-%m-%d %H:%M", time())), Julia $VERSION.\n",
         "Code: $(readchomp(Cmd(`git rev-parse --short HEAD`; dir=@__DIR__)))$(isempty(readchomp(Cmd(`git status --porcelain src experiments`; dir=@__DIR__))) ? "" : " plus uncommitted changes in src/ or experiments/").\n",
         "Settings: $(settings)\n")
+    println("For relatively large ρ (e.g., 1.0 and 0.1), the Scholtes-relaxed KKT system can admit multiple primal solutions.")
     println("Saved traces.csv, starts.csv, centers.csv, results.jls and run_info.txt: $directory")
     plot_results(directory)
     directory

@@ -6,16 +6,14 @@ and writes into <run_dir>/figures/, with <pair> the run's reduced and complete s
 interior_point_perturbed (the reduced (5.2) and the complete :perturbed system, the manuscript's pair) or
 scholtes_perturbed (the reduced Scholtes system in its place), or
 scholtes_scholtes_complete for the paired Scholtes run. The copies under the manuscript's names
-(table2.tex, table3.tex, timing_per_rho_sec6.pdf, fig3_sec6.pdf) are written for the manuscript's pair only:
+(table2.tex, table3.tex, timing_per_rho.pdf) are written for the manuscript's pair only:
   timing_per_rho_<pair>.{png,pdf}      manuscript Fig 2: Newton steps (top row) and solve seconds (bottom
                                        row) per ρ stage, mean ± std after the 2.5 % trimming, one column per class,
-                                       with a note giving the solver setup each solve makes once, in no stage (setup_note)
-  fig3_<pair>.{png,pdf}                manuscript Fig 4: histograms of log10 ‖z_complete − z_reduced‖₂,
-  fig3_<pair>_<class>.pdf              one panel per class; and one file per class
+  solution_equivalence_count.pdf      combined histograms of log10 ‖z_complete − z_reduced‖₂ for the manuscript's pair
   table2_<pair>.tex, table2.tex        Table 2 (tab:kkt-compare-levels) in the manuscript's layout
   table3_setup_<pair>.tex, table3.tex  Table 3 (tab:setup-time)
-  timing_per_rho_sec6.pdf, fig3_sec6.pdf
-                                       copies of Figs 2 and 4 under the manuscript's file names (MANUSCRIPT_FIGURES)
+  timing_per_rho.pdf
+                                       copy of Fig 2 under the manuscript's file name (MANUSCRIPT_FIGURES)
   timing_table.tex, timing_table.md    build, compile and solve time of each system, per class and K
 
 With --local-convergence, <run_dir> is instead a RandomGOOP_local_convergence run (its traces.csv), and the
@@ -26,7 +24,7 @@ script writes into <run_dir>/figures/:
                                        reference from the first step whose mean is below 1e-3; one figure per
                                        sampling mode. The primal_only figure adds a note (one_step_note) when
                                        every complete run of the quadratic class stopped after one step
-  fig2_sec6.pdf                        the copy of --mode's figure under the manuscript's file name
+  local_convergence_comparison.pdf                        the copy of --mode's figure under the manuscript's file name
 
 Table 2 cells: sizes from the manuscript's formulas (Props. thm:quadratic-growth-reduced-kkt and
 thm:exponential-growth-complete-kkt), which count the (5.2); for the Scholtes pair, the equations and
@@ -72,10 +70,11 @@ SHORT = {"reduced_interior_point": "interior_point", "reduced_scholtes": "scholt
 # The manuscript uses the paired reduced and complete Scholtes systems.
 MAIN_PAIR = ("reduced_scholtes", "scholtes_complete")
 # The manuscript's file names for MAIN_PAIR's figures (manuscript/6_experiments.tex): Fig 2 is the per-ρ
-# figure; Fig 4 keeps the file name of its earlier number. Fig 3 (fig2_sec6.pdf, its earlier number too)
-# comes from a local-convergence run (--local-convergence, LOCAL_FIGURE).
-MANUSCRIPT_FIGURES = {"timing_per_rho": "timing_per_rho_sec6.pdf", "fig3": "fig3_sec6.pdf"}
-LOCAL_FIGURE = "fig2_sec6.pdf"
+# figure; Fig 4 keeps the file name of its earlier number. Fig 3 (local_convergence_comparison.pdf, its earlier number too)
+# comes from a local-convergence run (--local-convergence, LOCAL_CONVERGENCE_FIGURE).
+MANUSCRIPT_FIGURES = {"timing_per_rho": "timing_per_rho.pdf"}
+SOLUTION_EQUIVALENCE_FIGURE = "solution_equivalence_count.pdf"
+LOCAL_CONVERGENCE_FIGURE = "local_convergence_comparison.pdf"
 
 plt.rcParams.update(
     {
@@ -473,7 +472,7 @@ def note_below(fig, axes, xlabel, note):
 
 
 def write_local_convergence(run_dir, manuscript_mode):
-    """One figure per sampling mode in the run's traces.csv; `manuscript_mode`'s is also copied as LOCAL_FIGURE."""
+    """One figure per sampling mode in the run's traces.csv; `manuscript_mode`'s is also copied as LOCAL_CONVERGENCE_FIGURE."""
     run_dir = pathlib.Path(run_dir)
     rows = read_rows(run_dir / "traces.csv")
     out_dir = run_dir / "figures"
@@ -522,11 +521,11 @@ def write_local_convergence(run_dir, manuscript_mode):
             plt.close(fig)
         written += paths
         if mode == manuscript_mode:
-            written.append(shutil.copyfile(out_dir / f"local_convergence_{mode}.pdf", out_dir / LOCAL_FIGURE))
+            written.append(shutil.copyfile(out_dir / f"local_convergence_{mode}.pdf", out_dir / LOCAL_CONVERGENCE_FIGURE))
     return written
 
 
-# ── Fig 4: distance histograms (fig3_*, the file names of its earlier number) ──
+# ── Solution-equivalence distance histograms ──
 
 
 def distances(run, class_name, K, formulation):
@@ -568,21 +567,10 @@ def write_fig3(run, reduced, formulation, fig_levels, out_dir):
             ax.set_title(f"{'Quadratic' if class_name == 'quadratic' else 'Nonquadratic'}, K = {fig_levels[class_name]}")
         axes[0][0].set_ylabel("Count")
         fig.supxlabel(DISTANCE_LABEL, fontsize=7.5)
-        paths = [out_dir / f"fig3_{SHORT[reduced]}_{formulation}.{ext}" for ext in ("png", "pdf")]
-        for path in paths:
-            fig.savefig(path, bbox_inches="tight")
+        path = out_dir / SOLUTION_EQUIVALENCE_FIGURE
+        fig.savefig(path, bbox_inches="tight")
         plt.close(fig)
-        # One panel per class, at half the text width.
-        for class_name in classes:
-            fig, ax = plt.subplots(figsize=(PRINT_WIDTH / 2, 1.75), layout="constrained")
-            plot_histogram(ax, data[class_name])
-            ax.set_xlabel(DISTANCE_LABEL)
-            ax.set_ylabel("Count")
-            path = out_dir / f"fig3_{SHORT[reduced]}_{formulation}_{class_name}.pdf"
-            fig.savefig(path, bbox_inches="tight")
-            plt.close(fig)
-            paths.append(path)
-    return paths
+    return [path]
 
 
 # ── Timing comparison: build, compile and solve ──────────────────────────────
@@ -701,34 +689,9 @@ def rho_label(rho):
     return "1" if exponent == 0 else f"$\\mathdefault{{10^{{{exponent}}}}}$"
 
 
-def setup_note(run, classes, fig_levels, systems):
-    """
-    Fig 2's note: the seconds per stage leave out the solver setup, which each solve makes once, before its first
-    stage, and which its solve time (Table 2) includes; with each system's mean setup time at the plotted K
-    (accepted solves, trimmed as Table 2). None for runs before setup_seconds was recorded.
-    """
-    parts = []
-    for class_name in classes:
-        K = fig_levels[class_name]
-        times = []
-        for system in systems:
-            values = [number(r["setup_seconds"]) for r in solve_rows(run, class_name, K, system) if r["accepted"] == "true" and r.get("setup_seconds", "") != ""]
-            if values:
-                times.append(f"{'reduced' if system.startswith('reduced') else 'complete'} {format_seconds(trimmed(values).mean())} s")
-        if times:
-            parts.append(f"{'quadratic' if class_name == 'quadratic' else 'nonquadratic'}, K = {K}: {', '.join(times)}")
-    if not parts:
-        return None
-    return (
-        f"{NOTE_MARK} Not shown: the solver setup (the structure of the normal equations JJᵀ), made once per solve before "
-        f"its first ρ stage and included in the solve time of Table 2. Mean setup per solve, {'; '.join(parts)}."
-    )
-
-
 def write_timing_per_rho(run, reduced, formulation, fig_levels, out_dir):
     # Drawn at the printed width like Fig 3: Newton steps (top row) and seconds (bottom row), one column per
-    # class, each row on one y axis; mean ± std curves in Fig 3's style (your calls, 2026-11-01). The note under
-    # it gives the setup each solve makes once, which no stage's seconds include (setup_note).
+    # class, each row on one y axis; mean ± std curves in Fig 3's style (your calls, 2026-11-01).
     classes = [c for c in CLASS_ORDER if fig_levels.get(c) in levels_run(run, c)]
     if not classes:
         return []
@@ -770,19 +733,16 @@ def write_timing_per_rho(run, reduced, formulation, fig_levels, out_dir):
                 ax.grid(True, color="#b0b0b0", linewidth=0.4, alpha=0.6)
             axes[0][col].set_title(f"{'Quadratic' if class_name == 'quadratic' else 'Nonquadratic'}, K = {fig_levels[class_name]}")
         axes[0][0].set_ylabel("Newton steps per stage")
-        note = setup_note(run, classes, fig_levels, (reduced, formulation))
-        axes[1][0].set_ylabel("seconds per stage" + (f" {NOTE_MARK}" if note else ""))
+        axes[1][0].set_ylabel("seconds per stage")
         # The rows' tick labels differ in width (8 against 10⁻²); align the two labels on one vertical line.
         fig.align_ylabels(axes[:, 0])
-        xlabel = fig.supxlabel("ρ stage", fontsize=7.5)
+        fig.supxlabel("ρ stage", fontsize=7.5)
         handles = {}
         for ax in axes.flat:
             for handle, label in zip(*ax.get_legend_handles_labels()):
                 handles.setdefault(label, handle)
         order = [label for label in ("Reduced KKT", "Complete KKT") if label in handles]
         fig.legend([handles[label] for label in order], order, loc="outside upper center", ncol=len(order), frameon=False)
-        if note:
-            note_below(fig, axes, xlabel, note)
         paths = [out_dir / f"timing_per_rho_{SHORT[reduced]}_{formulation}.{ext}" for ext in ("png", "pdf")]
         for path in paths:
             fig.savefig(path, bbox_inches="tight")
@@ -822,9 +782,9 @@ def main():
         for formulation in [f for f in FORMULATIONS if f in present]:
             written.append(write_table2(run, reduced, formulation, out_dir))
             written.append(write_table3(run, reduced, formulation, out_dir))
-            written += write_fig3(run, reduced, formulation, fig_levels, out_dir)
             written += write_timing_per_rho(run, reduced, formulation, fig_levels, out_dir)
             if (reduced, formulation) == MAIN_PAIR:
+                written += write_fig3(run, reduced, formulation, fig_levels, out_dir)
                 for prefix, name in MANUSCRIPT_FIGURES.items():
                     source = out_dir / f"{prefix}_{SHORT[reduced]}_{formulation}.pdf"
                     if source.exists():
