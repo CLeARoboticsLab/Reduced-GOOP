@@ -350,7 +350,7 @@ LOCAL_CLASS_PANEL_OPTIONS = {
 # Reference anchors for the manuscript's whole-iterate panels.
 LOCAL_WHOLE_ITERATE_REFERENCE_STARTS = {
     ("quadratic", "reduced", 0.1): 4,
-    ("nonquadratic", "reduced", 0.1): 5,
+    ("nonquadratic", "reduced", 0.1): 4,
     ("quadratic", "complete", 1.0): 5,
     ("quadratic", "complete", 0.1): 6,
     ("nonquadratic", "complete", 1.0): 5,
@@ -770,7 +770,7 @@ def parse_levels(text):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("run_dir")
-    parser.add_argument("--fig-levels", default="quadratic=6,nonquadratic=4", help="K of Fig 2 (per ρ stage) and Fig 4, per class")
+    parser.add_argument("--fig-levels", default="quadratic=6,nonquadratic=6", help="K of Fig 2 (per ρ stage) and Fig 4, per class")
     parser.add_argument("--local-convergence", action="store_true", help="run_dir is a RandomGOOP_local_convergence run")
     parser.add_argument("--mode", default="whole_iterate", help="--local-convergence: the sampling mode copied as the manuscript's Fig 3")
     args = parser.parse_args()
