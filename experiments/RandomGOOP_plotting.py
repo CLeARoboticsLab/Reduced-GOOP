@@ -349,12 +349,12 @@ LOCAL_CLASS_PANEL_OPTIONS = {
 
 # Reference anchors for the manuscript's whole-iterate panels.
 LOCAL_WHOLE_ITERATE_REFERENCE_STARTS = {
-    ("quadratic", "reduced", 0.1): 3,
-    ("nonquadratic", "reduced", 0.1): 4,
+    ("quadratic", "reduced", 0.1): 4,
+    ("nonquadratic", "reduced", 0.1): 5,
     ("quadratic", "complete", 1.0): 5,
-    ("quadratic", "complete", 0.1): 5,
-    ("nonquadratic", "complete", 1.0): 15,
-    ("nonquadratic", "complete", 0.1): 4,
+    ("quadratic", "complete", 0.1): 6,
+    ("nonquadratic", "complete", 1.0): 5,
+    ("nonquadratic", "complete", 0.1): 5,
 }
 
 
