@@ -76,8 +76,14 @@ MANUSCRIPT_FIGURES = {"timing_per_rho": "timing_per_rho.pdf"}
 SOLUTION_EQUIVALENCE_FIGURE = "solution_equivalence_count.pdf"
 LOCAL_CONVERGENCE_FIGURE = "local_convergence_comparison.pdf"
 
+# Text in the manuscript's Computer Modern: cmr10 (bundled with matplotlib) for plain text, mathtext's cm for
+# math, and mathtext tick labels, since cmr10 has no Unicode minus sign. TrueType (42), not Type 3, in PDFs.
 plt.rcParams.update(
     {
+        "pdf.fonttype": 42,
+        "font.family": "serif",
+        "font.serif": ["cmr10", "DejaVu Serif"],
+        "axes.formatter.use_mathtext": True,
         "mathtext.fontset": "cm",
         "font.size": 11,
         "axes.linewidth": 1.0,
@@ -490,10 +496,10 @@ def write_local_convergence(run_dir, manuscript_mode):
                     ax = axes[row][col]
                     is_reduced = system == "reduced"
                     if row == 0:
-                        ax.set_title(f"{'Reduced' if is_reduced else 'Complete'}, ρ = {rho:g}")
+                        ax.set_title(f"{'Reduced' if is_reduced else 'Complete'}, $\\rho = {rho:g}$")
                     curves = local_curves(rows, mode, class_name, system, rho)
                     if not curves:
-                        ax.text(0.5, 0.5, f"no {system} runs at ρ = {rho:g}", ha="center", va="center", transform=ax.transAxes)
+                        ax.text(0.5, 0.5, f"no {system} runs at $\\rho = {rho:g}$", ha="center", va="center", transform=ax.transAxes)
                         continue
                     color, label = (REDUCED_COLOR, "Reduced KKT") if is_reduced else (COMPLETE_COLOR, "Complete KKT")
                     options = {**LOCAL_PANEL_OPTIONS.get((system, rho), {}), **LOCAL_CLASS_PANEL_OPTIONS.get((class_name, system, rho), {})}
@@ -503,7 +509,7 @@ def write_local_convergence(run_dir, manuscript_mode):
                         )
                     plot_local_panel(ax, curves, color, label, **options)
                 K = levels[class_name]
-                axes[row][0].set_ylabel(f"{'Quadratic' if class_name == 'quadratic' else 'Nonquadratic'}, K = {K}\n" + r"$\log_{10}$ residual")
+                axes[row][0].set_ylabel(f"{'Quadratic' if class_name == 'quadratic' else 'Nonquadratic'}, $K = {K}$\n" + r"$\log_{10}$ residual")
             axes[0][0].yaxis.set_major_locator(MaxNLocator(nbins=4, integer=True))
             xlabel = fig.supxlabel("Newton steps from the start", fontsize=7.5)
             handles = {}
@@ -564,7 +570,7 @@ def write_fig3(run, reduced, formulation, fig_levels, out_dir):
         fig, axes = plt.subplots(1, len(classes), figsize=(PRINT_WIDTH, 1.75), squeeze=False, layout="constrained")
         for ax, class_name in zip(axes[0], classes):
             plot_histogram(ax, data[class_name])
-            ax.set_title(f"{'Quadratic' if class_name == 'quadratic' else 'Nonquadratic'}, K = {fig_levels[class_name]}")
+            ax.set_title(f"{'Quadratic' if class_name == 'quadratic' else 'Nonquadratic'}, $K = {fig_levels[class_name]}$")
         axes[0][0].set_ylabel("Count")
         fig.supxlabel(DISTANCE_LABEL, fontsize=7.5)
         path = out_dir / SOLUTION_EQUIVALENCE_FIGURE
@@ -731,12 +737,12 @@ def write_timing_per_rho(run, reduced, formulation, fig_levels, out_dir):
                 if row == 0:
                     ax.yaxis.set_major_locator(MaxNLocator(nbins=5, integer=True))
                 ax.grid(True, color="#b0b0b0", linewidth=0.4, alpha=0.6)
-            axes[0][col].set_title(f"{'Quadratic' if class_name == 'quadratic' else 'Nonquadratic'}, K = {fig_levels[class_name]}")
+            axes[0][col].set_title(f"{'Quadratic' if class_name == 'quadratic' else 'Nonquadratic'}, $K = {fig_levels[class_name]}$")
         axes[0][0].set_ylabel("Newton steps per stage")
-        axes[1][0].set_ylabel("seconds per stage")
+        axes[1][0].set_ylabel("Solve time per stage (s)")
         # The rows' tick labels differ in width (8 against 10⁻²); align the two labels on one vertical line.
         fig.align_ylabels(axes[:, 0])
-        fig.supxlabel("ρ stage", fontsize=7.5)
+        fig.supxlabel(r"$\rho$ stage", fontsize=7.5)
         handles = {}
         for ax in axes.flat:
             for handle, label in zip(*ax.get_legend_handles_labels()):
