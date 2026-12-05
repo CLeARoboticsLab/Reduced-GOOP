@@ -98,7 +98,7 @@ function solve(
     )
     η > 0 || throw(ArgumentError("η must be positive, got $η"))
     isempty(ρ_schedule) && throw(ArgumentError("ρ_schedule is empty"))
-    kkt.complementarity === :scholtes && throw(ArgumentError("PDIP cannot solve the Scholtes system: its exact products σ̂ ⊙ ϕ = 0 have no interior. Use ProjectedLM."))
+    kkt.complementarity === :scholtes && throw(ArgumentError("PDIP does not solve the Scholtes system. Use ProjectedLM."))
     kkt.complementarity === :exact && throw(ArgumentError("PDIP cannot solve the exact complete system: its products σ ⊙ γ = 0 have no interior. Use complementarity = :perturbed, or ProjectedLM."))
     0 < β < 1 && 0 < min_step < 1 ||
         throw(ArgumentError("β and min_step must lie in (0, 1), got $β and $min_step"))
@@ -398,7 +398,7 @@ function solve(
         end
     end
     all(>(0), view(z, kkt.nonnegative_dims)) ||
-        throw(ArgumentError("z₀ must be positive on nonnegative_dims (σ and γ, and for the Scholtes system ϕ, σ̂ and u)."))
+        throw(ArgumentError("z₀ must be positive on nonnegative_dims (σ and γ, and for the Scholtes system ϕ, u, ũ and ŭ)."))
 
     # Set up common memory. J_F (J with the held columns zeroed) and the normal equations (J_F J_Fᵀ and its factor,
     # :normal) come from the workspace, made once per KKT system and linear solver.
@@ -408,7 +408,7 @@ function solve(
     (; J_F, normal_equations) = workspace
     K_ρ = zeros(kkt.kkt_dimension) # K_ρ(z)
     K_ρ_trial = zeros(kkt.kkt_dimension) # K_ρ(z_trial)
-    K₀ = zeros(kkt.kkt_dimension) # K₀(z): K_ρ(z) at ρ = 0 (for the Scholtes system with u = 0), for ‖K₀‖
+    K₀ = zeros(kkt.kkt_dimension) # K₀(z): K_ρ(z) at ρ = 0 (for the Scholtes system with u = ũ = ŭ = 0), for ‖K₀‖
     δz = zeros(kkt.variable_dimension)
     z_trial = similar(z)
     nonnegative_trial = @view z_trial[kkt.nonnegative_dims] # @view to avoid copy of selected entries

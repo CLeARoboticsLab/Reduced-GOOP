@@ -39,9 +39,9 @@ construction (sample_inequality), and every solve, reduced or complete, starts t
 
 Terms
   Scholtes   either system with ordinary products relaxed to
-             σ ⊙ γ + u = ρ𝟙 with u ≥ 0 (σ ⊙ γ ≤ ρ𝟙), and the lower levels' relaxed products slacked by σ̂,
-             with multipliers ϕ ≥ 0 and σ̂ ⊙ ϕ = 0.
-  R, K₀      the residual ‖·‖₂ at the stage's ρ, and at ρ = 0 (for the Scholtes system, with u = 0).
+             σ ⊙ γ + u = ρ𝟙 with u ≥ 0 (σ ⊙ γ ≤ ρ𝟙), and the lower levels' products to σₖ ⊙ γₘ + ũ = ρ𝟙
+             with ũ ≥ 0, whose multipliers ϕ ≥ 0 satisfy ũ ⊙ ϕ + ŭ = ρ𝟙 with ŭ ≥ 0.
+  R, K₀      the residual ‖·‖₂ at the stage's ρ, and at ρ = 0 (for the Scholtes system, with u = ũ = ŭ = 0).
 
     julia --project=experiments -e 'include("experiments/MonteCarlo_RandomGOOP.jl");
         MonteCarlo_RandomGOOP.run(overrides = (; num_instances = 10, num_levels = 2:3))'
@@ -237,9 +237,7 @@ default_settings() = (;
     complete_linear_solver=:normal,              # as reduced_linear_solver
     eta_0=1e-4,                                  # initial damping for each ρ stage, shared by both systems
     epsilon_0=1e-10,                             # ε₀, the success tolerance on the unperturbed ‖K₀‖₂
-    # Fig 4 compares the reduced and complete iterates at the end of this stage, so both are at the same ρ
-    # (the name keeps the figure's earlier number, as does the CSV column distance_fig3).
-    fig3_rho=1e-11,
+    fig3_rho=1e-13,
     # Start of the legacy reduced system (5.2). Both Scholtes systems use initialize_scholtes!.
     positive_seed=1.0,                           # nonnegative variables
     positive_floor=1e-10,                        # floor for every nonnegative variable
@@ -259,8 +257,7 @@ const LINEAR_SOLVERS = (; pdip=(:svd, :sparseQR_J, :sparseQR_Jᵀ, :klu, :ldl), 
 
 """
 The reduced system that `reduced_solver` solves, by its formulation name: :scholtes by :projected_lm and
-:interior_point, the (5.2), by :pdip. PDIP cannot solve the Scholtes system, whose exact products
-σ̂ ⊙ ϕ = 0 have no interior.
+:interior_point, the (5.2), by :pdip. PDIP does not solve the Scholtes system.
 """
 reduced_system(settings) = settings.reduced_solver === :projected_lm ? :scholtes : :interior_point
 
@@ -738,7 +735,8 @@ Starting point of every solve, at the instance's initial guess (z = 0) and the f
 another solve.
 
 The Scholtes system: initialize_scholtes!'s cold start, on the system's own slack expressions: σ = g(z),
-γ = 0.1ρ / σ, σ̂ = ρ𝟙 − Gₘ ⊙ γₘ, ϕ = 0.1ρ / σ̂ and u = ρ𝟙 − σ ⊙ γ, with every unsigned multiplier 0.
+γ = 0.1ρ / σ, ũ = ρ𝟙 − σₖ ⊙ γₘ, ϕ = 0.1ρ / ũ, u = ρ𝟙 − σ ⊙ γ and ŭ = ρ𝟙 − ũ ⊙ ϕ, with every unsigned
+multiplier 0.
 
 The (5.2) and the complete system: the steps of MonteCarlo_Intersection's complete_initialization without
 its step 3:

@@ -419,23 +419,30 @@ function jacobian(k, z, ρ; θ = zeros(k.parameter_dimension))
     J
 end
 
-"The slack targets at z, one per complementarity pair: G for σ, then ρ𝟙 − Gₘ ⊙ γₘ for σ̂ (the source's block a)."
-function targets(k, z, ρ)
+"Every row of `slack_expressions` at z, each solved for its σ, u, ũ or ŭ, in the order of [interior_point_slack_dims; relaxation_dims]."
+function formulas(k, z, ρ)
     a = zeros(length(k.slack_expressions))
     k.slack_targets!(a, z; θ = θ0, ρ)
     a
 end
 
+"The row of `slack_expressions` of each σ, u, ũ and ŭ, by its coordinate in z."
+formula_row(k) = Dict(c => r for (r, c) in enumerate([k.interior_point_slack_dims; k.relaxation_dims]))
+
+"The slack targets at z, one per complementarity pair: G for σ, then ρ𝟙 − [σₖ ⊙ γₘ]ₘ for ũ (the source's block a)."
+targets(k, z, ρ) = formulas(k, z, ρ)[[formula_row(k)[pair.slack] for pair in k.complementarity_pairs]]
+
 "Every complementarity pair's multiplier, γ then ϕ (the source's block b)."
 multipliers(k, z) = z[[pair.multiplier for pair in k.complementarity_pairs]]
 
-"The relaxed pairs (σ ⊙ γ + u = ρ𝟙) and the exact ones (σ̂ ⊙ ϕ = 0), by position in `complementarity_pairs`."
-relaxed_pairs(k) = findall(pair -> pair.u_relaxation != 0, k.complementarity_pairs)
-exact_pairs(k) = findall(pair -> pair.u_relaxation == 0, k.complementarity_pairs)
+"A level's own pairs (σ ⊙ γ + u = ρ𝟙) and the lower levels' (ũ ⊙ ϕ + ŭ = ρ𝟙), by position in `complementarity_pairs`."
+own_pairs(k) = findall(pair -> pair.label.kind !== :phi_upper, k.complementarity_pairs)
+lower_pairs(k) = findall(pair -> pair.label.kind === :phi_upper, k.complementarity_pairs)
 
-"The row of K_ρ that puts each pair's slack on its target: G − σ = 0, or ρ𝟙 − Gₘ ⊙ γₘ − σ̂ = 0."
-slack_rows(k) = [only(findall(isequal(e - k.z_symbolic[pair.slack]), k.K_ρ_symbolic))
-                 for (e, pair) in zip(k.slack_expressions, k.complementarity_pairs)]
+"The row of K_ρ that puts each pair's slack on its target: G − σ = 0, or ρ𝟙 − [σₖ ⊙ γₘ]ₘ − ũ = 0."
+slack_rows(k) = [only(findall(isequal(k.slack_expressions[formula_row(k)[pair.slack]] - k.z_symbolic[pair.slack]),
+                              k.K_ρ_symbolic))
+                 for pair in k.complementarity_pairs]
 
 "The Jacobian of the slack targets at z: the slack rows of ∇K_ρ, less their −1 in the slack's own column."
 function target_jacobian(k, z, ρ)
@@ -446,7 +453,7 @@ function target_jacobian(k, z, ρ)
     Ja
 end
 
-"Whether a row of K_ρ holds a slack σ or σ̂: the slack and product rows do, the stationarity rows do not."
+"Whether a row of K_ρ holds a slack σ or ũ: the slack and product rows do, the stationarity rows do not."
 function slack_row_filter(k)
     slacks = Set(Symbolics.unwrap.(k.z_symbolic[[pair.slack for pair in k.complementarity_pairs]]))
     row -> any(in(slacks), Symbolics.get_variables(row))

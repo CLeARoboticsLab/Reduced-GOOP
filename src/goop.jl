@@ -528,16 +528,19 @@ order, with the Scholtes relaxation in place of the interior-point one. Level k'
     f = 0                               innermost level only
     Gₖ − σₖ = 0                         slack
     σₖ ⊙ γₖ + uₖ − ρ𝟙 = 0               relaxed complementarity, σₖ ⊙ γₖ ≤ ρ𝟙
-    ρ𝟙 − [Gₘ ⊙ γₘ]ₘ − σ̂ₖ = 0            the lower levels' relaxed complementarity, slacked
-    σ̂ₖ ⊙ ϕₖ = 0                         its exact complementarity
+    ρ𝟙 − [σₖ ⊙ γₘ]ₘ − ũₖ = 0            the lower levels' relaxed complementarity, [σₖ ⊙ γₘ]ₘ ≤ ρ𝟙
+    ũₖ ⊙ ϕₖ + ŭₖ − ρ𝟙 = 0               its relaxed complementarity, ũₖ ⊙ ϕₖ ≤ ρ𝟙
 
-over z = [x; s; σ; λ; γ; ψ; ϕ; σ̂; u], where Lₖ = cₖ − ψₖᵀπₖ₊₁ − λₖᵀf − γₖᵀGₖ − ϕₖᵀ(ρ𝟙 − [Gₘ ⊙ γₘ]ₘ) is
-the interior-point system's Lagrangian but for its last term, whose multipliers ϕ ≥ 0 here. The
-sign box (`nonnegative_dims`) is σ, γ, ϕ, σ̂ and u; K₀ is K_ρ at ρ = 0 and u = 0. Start it from
-`initialize_scholtes!`, which reads `slack_expressions` (G for σ, ρ𝟙 − Gₘ ⊙ γₘ for σ̂),
-`complementarity_pairs` and `preference_slack_rows`. With `drop_higher_order_terms = true`
-(quasi), every term of ∇Lₖ that would be differentiated more than `quasi_order` times is set to
-zero.
+over z = [x; s; σ; λ; γ; ψ; ϕ; u; ũ; ŭ], where Lₖ = cₖ − ψₖᵀπₖ₊₁ − λₖᵀf − γₖᵀGₖ − ϕₖᵀ(ρ𝟙 − [Gₘ ⊙ γₘ]ₘ)
+is the interior-point system's Lagrangian but for its last term, whose multipliers ϕ ≥ 0 here.
+The fifth row writes level k's own slacks σₖ for Gₘ, as the paper's (5.2) writes sₖ, on the rows
+of Gₖ that are Gₘ's (g, then the prioritized levels from m inward); the Lagrangian keeps Gₘ. The
+sign box (`nonnegative_dims`) is σ, γ, ϕ, u, ũ and ŭ; K₀ is K_ρ at ρ = 0 and u = ũ = ŭ = 0, the
+relaxations (`relaxation_dims`) zero. Start it from `initialize_scholtes!`, which reads
+`slack_expressions` (each row solved for its σ, u, ũ or ŭ: G, ρ𝟙 − σₖ ⊙ γₖ, ρ𝟙 − [σₖ ⊙ γₘ]ₘ and
+ρ𝟙 − ũₖ ⊙ ϕₖ), `complementarity_pairs` and `preference_slack_rows`. With `drop_higher_order_terms =
+true` (quasi), every term of ∇Lₖ that would be differentiated more than `quasi_order` times is
+set to zero.
 """
 function generate_slacked_scholtes_reduced_kkt_system(
     goop::ParametricGOOP;
@@ -591,11 +594,13 @@ function generate_slacked_scholtes_reduced_kkt_system(
     # Keep track of all lower level policy constraint duals (ψ) that we create.
     Ψ = symbolic_type[]
 
-    # Scholtes: the relaxations (u) of the products σ ⊙ γ, one per σ, and the slacks (σ̂) of the lower
-    # levels' complementarity ρ𝟙 − Gₘ ⊙ γₘ, with the expressions they stand for and a label for each.
+    # Scholtes: the relaxations (u) of the products σ ⊙ γ, one per σ, the relaxations (ũ) of the lower
+    # levels' products σₖ ⊙ γₘ, with the expressions they stand for (ρ𝟙 − [σₖ ⊙ γₘ]ₘ) and a label for
+    # each, and the relaxations (ŭ) of the products ũ ⊙ ϕ, one per ũ.
     U = symbolic_type[]
-    Σ̂ = symbolic_type[]
-    lower_slack_expressions = symbolic_type[]
+    Ũ = symbolic_type[]
+    Ŭ = symbolic_type[]
+    lower_relaxation_expressions = symbolic_type[]
     lower_labels = NamedTuple[]
 
     # Recursive function to construct a player's KKT conditions.
@@ -724,6 +729,7 @@ function generate_slacked_scholtes_reduced_kkt_system(
                     π_term_groups = [π_terms],
                     preference_inequalities,
                     complementary_slackness = G .* γ,
+                    lower_γ = γ,
                 )
             else
                 @assert length(h) == 1 "Expected a single preference function at the base level, but got $(length(h))"
@@ -763,12 +769,13 @@ function generate_slacked_scholtes_reduced_kkt_system(
                     π_term_groups = [π_terms],
                     preference_inequalities = symbolic_type[],
                     complementary_slackness = isnothing(g) ? symbolic_type[] : g .* γ,
+                    lower_γ = isnothing(g) ? symbolic_type[] : γ,
                 )
             end
         end
 
         # Handle higher levels via tail recursion.
-        (; F, π, π_term_groups, preference_inequalities, complementary_slackness) =
+        (; F, π, π_term_groups, preference_inequalities, complementary_slackness, lower_γ) =
             construct_player_kkt_conditions(
                 preferences[2:end],
                 is_prioritized_constraint[2:end];
@@ -783,22 +790,37 @@ function generate_slacked_scholtes_reduced_kkt_system(
         )
         push!(Ψ, ψ...)
 
-        # Duals (ϕ ≥ 0) of the lower levels' relaxed complementarity ρ𝟙 − Gₘ ⊙ γₘ ≥ 0, m > level, and
-        # its slacks (σ̂), labelled by lower level and row.
+        # Duals (ϕ ≥ 0) of the lower levels' relaxed complementarity ρ𝟙 − Gₘ ⊙ γₘ ≥ 0, m > level, its
+        # relaxations (ũ) and the relaxations (ŭ) of ũ ⊙ ϕ, labelled by lower level and row.
         ϕ = SymbolicTracingUtils.make_variables(
             backend,
             Symbol("ϕ_$(player)_$(level)"),
             length(complementary_slackness),
         )
         push!(Φ, ϕ...)
-        σ̂ = SymbolicTracingUtils.make_variables(
+        ũ = SymbolicTracingUtils.make_variables(
             backend,
-            Symbol("σ̂_$(player)_$(level)"),
+            Symbol("ũ_$(player)_$(level)"),
             length(complementary_slackness),
         )
-        push!(Σ̂, σ̂...)
+        push!(Ũ, ũ...)
+        ŭ = SymbolicTracingUtils.make_variables(
+            backend,
+            Symbol("ŭ_$(player)_$(level)"),
+            length(complementary_slackness),
+        )
+        push!(Ŭ, ŭ...)
         relaxed_lower_complementarity = ρ .- complementary_slackness # ρ𝟙 − [Gₘ ⊙ γₘ]ₘ
-        push!(lower_slack_expressions, relaxed_lower_complementarity...)
+        # The slacked row writes this level's σ for each Gₘ, on the rows of G that are Gₘ's: g, then
+        # the prioritized levels from m inward (G has those of levels level, …, m − 1 in between).
+        lower_rows = [
+            i <= goop.inequality_dims[player] ? i : i + 2 * sum(preference_dims[player][level:(m - 1)])
+            for m in (level + 1):num_levels for
+            i in 1:(goop.inequality_dims[player] + 2 * sum(preference_dims[player][m:end]))
+        ]
+        @assert length(lower_rows) == length(lower_γ) == length(complementary_slackness)
+        relaxed_lower_complementarity_slack = ρ .- σ[lower_rows] .* lower_γ # ρ𝟙 − [σₖ ⊙ γₘ]ₘ
+        push!(lower_relaxation_expressions, relaxed_lower_complementarity_slack...)
         append!(
             lower_labels,
             (
@@ -873,8 +895,8 @@ function generate_slacked_scholtes_reduced_kkt_system(
                     ∇L
                     G .- σ
                     σ .* γ .+ u .- ρ
-                    relaxed_lower_complementarity .- σ̂
-                    σ̂ .* ϕ
+                    relaxed_lower_complementarity_slack .- ũ
+                    ũ .* ϕ .+ ŭ .- ρ
                     F
                 ],
             ),
@@ -886,6 +908,7 @@ function generate_slacked_scholtes_reduced_kkt_system(
             π_term_groups = vcat([π_terms], π_term_groups),
             preference_inequalities,
             complementary_slackness = [G .* γ; complementary_slackness],
+            lower_γ = [γ; lower_γ],
         )
     end
 
@@ -910,39 +933,41 @@ function generate_slacked_scholtes_reduced_kkt_system(
             ),
         )
 
-        # Pack all variables together: the reduced system's, then the Scholtes slacks σ̂ and
-        # relaxations u.
-        z = Vector{symbolic_type}(vcat(x, s, Σ, Λ, Γ, Ψ, Φ, Σ̂, U))
+        # Pack all variables together: the reduced system's, then the Scholtes relaxations u, ũ
+        # and ŭ.
+        z = Vector{symbolic_type}(vcat(x, s, Σ, Λ, Γ, Ψ, Φ, U, Ũ, Ŭ))
         θ = Vector{symbolic_type}(θ)
 
-        idx = blockedrange(length.([x, s, Σ, Λ, Γ, Ψ, Φ, Σ̂, U]))
+        idx = blockedrange(length.([x, s, Σ, Λ, Γ, Ψ, Φ, U, Ũ, Ŭ]))
         primal_dims = idx[Block(1)] # x
         preference_slack_dims = idx[Block(2)] # s
-        interior_point_slack_dims = [idx[Block(3)]; idx[Block(8)]] # Σ, Σ̂
+        interior_point_slack_dims = vcat(idx[Block(3)]) # Σ
+        relaxation_dims = [idx[Block(8)]; idx[Block(9)]; idx[Block(10)]] # U, Ũ, Ŭ: rows 4, 5, 6 in (5.2)
         inequality_constraint_dual_dims = vcat(idx[Block(5)]) # Γ
         equality_constraint_dual_dims = idx[Block(4)] # Λ
         stationarity_dual_dims = idx[Block(6)] # Ψ
         all_equality_stationarity_dual_dims =
             vcat(equality_constraint_dual_dims, stationarity_dual_dims)
-        # The sign box: σ, γ, ϕ, σ̂ and u. s ≥ 0 is a row of G (s − σ = 0), not a bound.
-        nonnegative_dims = [idx[Block(3)]; idx[Block(5)]; idx[Block(7)]; idx[Block(8)]; idx[Block(9)]]
-        # Scholtes system has two kinds of complementarity rows: 
-        # (1) relaxed: σ ⊙ γ + u - ρ = 0 
-        # (2) exact  : σ̂ ⊙ ϕ = 0.
+        # The sign box: σ, γ, ϕ, u, ũ and ŭ. s ≥ 0 is a row of G (s − σ = 0), not a bound.
+        nonnegative_dims =
+            [idx[Block(3)]; idx[Block(5)]; idx[Block(7)]; idx[Block(8)]; idx[Block(9)]; idx[Block(10)]]
+        # Scholtes system has two kinds of complementarity rows, both relaxed:
+        # (1) a level's own inequalities: σ ⊙ γ + u − ρ = 0;
+        # (2) the lower levels' products: ũ ⊙ ϕ + ŭ − ρ = 0 (label kind :phi_upper).
         complementarity_pairs = NamedTuple[
             [
                 (;
                     slack = idx[Block(3)][j],
                     multiplier = idx[Block(5)][j],
-                    u_relaxation = idx[Block(9)][j],
+                    relaxation = idx[Block(8)][j],
                     label = labels[j],
                 ) for j in eachindex(Γ)
             ]
             [
                 (;
-                    slack = idx[Block(8)][j],
+                    slack = idx[Block(9)][j],
                     multiplier = idx[Block(7)][j],
-                    u_relaxation = 0,
+                    relaxation = idx[Block(10)][j],
                     label = lower_labels[j],
                 ) for j in eachindex(Φ)
             ]
@@ -965,8 +990,12 @@ function generate_slacked_scholtes_reduced_kkt_system(
         equality_constraint_dual_dims,
         stationarity_dual_dims,
         all_equality_stationarity_dual_dims,
+        relaxation_dims,
         nonnegative_dims,
-        slack_expressions = [slack_expressions; lower_slack_expressions],
+        # One formula per σ, u, ũ and ŭ, in the order of [interior_point_slack_dims; relaxation_dims]: its row
+        # solved for it, so the variable itself is absent. σ = G, u = ρ𝟙 − σ ⊙ γ, ũ = ρ𝟙 − [σₖ ⊙ γₘ]ₘ and
+        # ŭ = ρ𝟙 − ũ ⊙ ϕ (Σ, Γ and U align entry by entry, as do Ũ, Φ and Ŭ).
+        slack_expressions = [slack_expressions; ρ .- Σ .* Γ; lower_relaxation_expressions; ρ .- Ũ .* Φ],
         system = :reduced,
         complementarity = :scholtes,
         complementarity_pairs,
@@ -1007,13 +1036,14 @@ With `warm` (a continuation start):
 
     s     the preference slacks: max(seed, margin, margin − h), margin = max(s_floor, 0.1ρ);
     λ, ψ  `eq` at `eq_cols` (the multipliers kept from the previous stage), the others 0;
-    σ = max(G, s_floor),                          γ = 0.1ρ / max(σ, ρ);
-    σ̂ = max(ρ𝟙 − Gₘ ⊙ γₘ, min(s_floor, 0.1ρ)),     ϕ = 0.1ρ / max(σ̂, ρ);
-    u = max(ρ − σ ⊙ γ, 1e-6ρ).
+    σ = max(G, s_floor),              γ = 0.1ρ / max(σ, ρ);
+    ũ = max(ρ𝟙 − [σₖ ⊙ γₘ]ₘ, 1e-6ρ),  ϕ = 0.1ρ / max(ũ, ρ);
+    u = max(ρ − σ ⊙ γ, 1e-6ρ),        ŭ = max(ρ − ũ ⊙ ϕ, 1e-6ρ).
 
 Without `warm` (its cold start): margin 1 and no seed, G > 0 strictly, σ = G, γ = 0.1ρ / σ,
-σ̂ = ρ𝟙 − Gₘ ⊙ γₘ, ϕ = 0.1ρ / σ̂ (> 0), and u as above. G, ρ𝟙 − Gₘ ⊙ γₘ and h are the system's
-`slack_targets!`.
+ϕ = 0.1ρ / ũ, and ũ, u and ŭ as above. G, h and the relaxations' ρ𝟙 − [σₖ ⊙ γₘ]ₘ, ρ − σ ⊙ γ and
+ρ − ũ ⊙ ϕ are the system's `slack_targets!` (for the complete system, its caps with σₖ in place of
+Gⱼ). Every product starts at 0.1ρ or less, so every relaxation starts at 0.9ρ or more.
 """
 function initialize_scholtes!(
     z,
@@ -1037,68 +1067,79 @@ function initialize_scholtes!(
     isnothing(preference_slacks) || all(isfinite, preference_slacks) ||
         throw(ArgumentError("preference_slacks must be finite"))
     targets = zeros(length(kkt.slack_expressions))
-    relaxed = filter(p -> p.u_relaxation != 0, kkt.complementarity_pairs)
-    exact = filter(p -> p.u_relaxation == 0, kkt.complementarity_pairs)
+    # The row of each σ, u, ũ and ŭ in `targets` (`slack_expressions`), by its coordinate in z.
+    row = zeros(Int, kkt.variable_dimension)
+    row[[kkt.interior_point_slack_dims; kkt.relaxation_dims]] .= eachindex(targets)
+    # A level's own inequalities (σ, γ, u), then the lower levels' products (ũ, ϕ, ŭ).
+    own = filter(p -> p.label.kind !== :phi_upper, kkt.complementarity_pairs)
+    lower = filter(p -> p.label.kind === :phi_upper, kkt.complementarity_pairs)
 
     # The primal start, and the preference slacks: s ≥ 0 and h + s ≥ 0 with a margin (h at s = 0).
     fill!(z, 0.0)
     z[kkt.primal_dims] .= x
     margin = warm ? max(s_floor, 0.1ρ) : 1.0
     kkt.slack_targets!(targets, z; θ, ρ)
-    for (j, (col, row)) in enumerate(zip(kkt.preference_slack_dims, kkt.preference_slack_rows))
+    for (j, (col, preference_row)) in enumerate(zip(kkt.preference_slack_dims, kkt.preference_slack_rows))
         seed = isnothing(preference_slacks) ? 0.0 : preference_slacks[j]
-        z[col] = max(seed, margin, margin - targets[row])
+        z[col] = max(seed, margin, margin - targets[preference_row])
     end
     z[eq_cols] .= eq
 
     if kkt.system === :complete
-        # The complete pairs and targets are ordered from inner to outer levels.
-        # Refresh each level's targets once its lower-level multipliers are known.
+        # The pairs list every level's own inequalities, then every level's caps, each from inner to
+        # outer levels. Visit them by level, innermost first, and within a level its own
+        # inequalities before its caps. Refresh the targets once the lower levels' multipliers are
+        # known, and again once the level's own slacks σ are, which the caps ρ𝟙 − σ ⊙ γⱼ read.
+        order = sortperm(
+            kkt.complementarity_pairs;
+            by = p -> (p.label.player, -p.label.level, p.label.kind === :phi_upper),
+        )
         previous = nothing
-        for (j, p) in enumerate(kkt.complementarity_pairs)
-            current = (p.label.player, p.label.level)
+        for p in kkt.complementarity_pairs[order]
+            current = (p.label.player, p.label.level, p.label.kind === :phi_upper)
             if current != previous
                 kkt.slack_targets!(targets, z; θ, ρ)
                 previous = current
             end
-            target = targets[j]
-            warm || target > 0 || throw(
-                ArgumentError("complete Scholtes cold start needs positive slack targets, got $target for $(p.label)"),
-            )
-            floor = p.u_relaxation == 0 ? min(s_floor, 0.1ρ) : s_floor
-            z[p.slack] = warm ? max(target, floor) : target
-            z[p.multiplier] = warm ? 0.1ρ / max(z[p.slack], ρ) : 0.1ρ / z[p.slack]
-            if p.u_relaxation != 0
-                z[p.u_relaxation] = max(ρ - z[p.slack] * z[p.multiplier], 1e-6ρ)
+            target = targets[row[p.slack]]
+            if p.label.kind === :phi_upper
+                z[p.slack] = max(target, 1e-6ρ) # ũ
+            else
+                warm || target > 0 || throw(
+                    ArgumentError("complete Scholtes cold start needs positive slack targets, got $target for $(p.label)"),
+                )
+                z[p.slack] = warm ? max(target, s_floor) : target # σ
             end
+            z[p.multiplier] = warm ? 0.1ρ / max(z[p.slack], ρ) : 0.1ρ / z[p.slack]
         end
-        return z
-    end
-
-    # The relaxed products: σ on G, and γ.
-    kkt.slack_targets!(targets, z; θ, ρ)
-    for (j, p) in enumerate(relaxed)
-        warm || targets[j] > 0 || throw(
-            ArgumentError(
-                "every g^i(z0) must be > 0 STRICTLY; worst = $(minimum(targets[1:length(relaxed)])). Move z0 into the interior, or relax the constraint.",
-            ),
+    else
+        # The own products: σ on G, and γ.
+        kkt.slack_targets!(targets, z; θ, ρ)
+        for p in own
+            target = targets[row[p.slack]]
+            warm || target > 0 || throw(
+                ArgumentError(
+                    "every g^i(z0) must be > 0 STRICTLY; worst = $(minimum(targets[row[q.slack]] for q in own)). Move z0 into the interior, or relax the constraint.",
+                ),
+            )
+            z[p.slack] = warm ? max(target, s_floor) : target
+            z[p.multiplier] = warm ? 0.1ρ / max(z[p.slack], ρ) : 0.1 * ρ / z[p.slack]
+        end
+        # The lower products: ũ on ρ𝟙 − [σₖ ⊙ γₘ]ₘ, with σ and γ now set, and ϕ.
+        kkt.slack_targets!(targets, z; θ, ρ)
+        for p in lower
+            z[p.slack] = max(targets[row[p.slack]], 1e-6ρ)
+            z[p.multiplier] = warm ? 0.1ρ / max(z[p.slack], ρ) : 0.1 * ρ / z[p.slack]
+        end
+        warm || all(p -> z[p.multiplier] > 0, kkt.complementarity_pairs) || throw(
+            ArgumentError("initial multipliers must be > 0; worst = $(minimum(p -> z[p.multiplier], kkt.complementarity_pairs))."),
         )
-        z[p.slack] = warm ? max(targets[j], s_floor) : targets[j]
-        z[p.multiplier] = warm ? 0.1ρ / max(z[p.slack], ρ) : 0.1 * ρ / z[p.slack]
     end
-    # The exact products: σ̂ on ρ𝟙 − Gₘ ⊙ γₘ, with γ now set, and ϕ.
+    # The relaxations of the products, with σ, γ, ũ and ϕ now set: u on ρ − σ ⊙ γ and ŭ on ρ − ũ ⊙ ϕ,
+    # at least 1e-6ρ.
     kkt.slack_targets!(targets, z; θ, ρ)
-    for (j, p) in enumerate(exact)
-        σ̂ = targets[length(relaxed) + j]
-        z[p.slack] = warm ? max(σ̂, min(s_floor, 0.1ρ)) : σ̂
-        z[p.multiplier] = warm ? 0.1ρ / max(z[p.slack], ρ) : 0.1 * ρ / z[p.slack]
-    end
-    warm || all(p -> z[p.multiplier] > 0, kkt.complementarity_pairs) || throw(
-        ArgumentError("initial multipliers must be > 0; worst = $(minimum(p -> z[p.multiplier], kkt.complementarity_pairs))."),
-    )
-    # The relaxations: σ ⊙ γ + u = ρ, u at least 1e-6ρ.
-    for p in relaxed
-        z[p.u_relaxation] = max(ρ - z[p.slack] * z[p.multiplier], 1e-6ρ)
+    for p in kkt.complementarity_pairs
+        z[p.relaxation] = max(targets[row[p.relaxation]], 1e-6ρ)
     end
     z
 end
@@ -1409,10 +1450,21 @@ Scholtes inequalities. The Lagrangian is J − λᵀF − γᵀG − ϕᵀQ. Dif
 with respect to the physical variables and the lower levels' preference slacks
 and multipliers, together with any preference slack at the current level.
 
-The next level inherits the stationarity equations and the exact products Q ⊙ ϕ
+The next level inherits the stationarity equations and the products Q ⊙ ϕ
 as equalities. It inherits γ ≥ 0 and ϕ ≥ 0 as ordinary inequalities, and
 ρ𝟙 − G ⊙ γ ≥ 0 as Scholtes inequalities. Solver slacks and relaxations are
-added to the residual only and are absent from the Lagrangians.
+added to the residual only and are absent from the Lagrangians. Level k's rows are
+
+    ∇Lₖ = 0                             stationarity
+    Gₖ − σₖ = 0                         slack
+    σₖ ⊙ γₖ + uₖ − ρ𝟙 = 0               relaxed complementarity, σₖ ⊙ γₖ ≤ ρ𝟙
+    ρ𝟙 − [σₖ ⊙ γⱼ]ⱼ − ũₖ = 0            the caps of the lower levels j, [σₖ ⊙ γⱼ]ⱼ ≤ ρ𝟙
+    ũₖ ⊙ ϕₖ + ŭₖ − ρ𝟙 = 0               their relaxed complementarity, ũₖ ⊙ ϕₖ ≤ ρ𝟙
+
+over z = [x; s; σ; λ; γ; ϕ; u; ũ; ŭ]. The cap rows write level k's own slacks σₖ for Gⱼ, on
+Gⱼ's rows (the first rows of Gₖ), as the reduced system's do; Qₖ keeps Gⱼ, and the next
+Lagrangian keeps Qₖ ⊙ ϕₖ as an equality. The sign box is σ, γ, ϕ, ũ, u and ŭ, and K₀ is K_ρ at
+ρ = 0 and u = ũ = ŭ = 0, the relaxations (`relaxation_dims`) zero.
 """
 function generate_slacked_scholtes_complete_kkt_system(
     goop::ParametricGOOP;
@@ -1442,9 +1494,13 @@ function generate_slacked_scholtes_complete_kkt_system(
     Λ = symbolic_type[]
     Γ = symbolic_type[]
     Φ = symbolic_type[]
+    Ũ = symbolic_type[]
     U = symbolic_type[]
+    Ŭ = symbolic_type[]
     slack_expressions = symbolic_type[]
+    lower_relaxation_expressions = symbolic_type[]
     pairs = NamedTuple[]
+    lower_pairs = NamedTuple[]
     preference_slack_rows = Int[]
 
     function construct_player_kkt_conditions(
@@ -1458,7 +1514,7 @@ function generate_slacked_scholtes_complete_kkt_system(
         innermost = length(preferences) == 1
 
         # Numerical slacks are absent from these inherited constraints and variables.
-        (; F, G, Q, z, residual, levels, g_labels, q_labels) = if innermost
+        (; F, G, Q, z, residual, levels, g_labels, q_labels, q_gamma) = if innermost
             f =
                 goop.equality_dims[player] == 0 ? symbolic_type[] :
                 symbolic_type[goop.equality_constraints[player](x, θ)...]
@@ -1473,6 +1529,7 @@ function generate_slacked_scholtes_complete_kkt_system(
                     (; kind = :gamma, lower_level = 0, inequality = j) for j in eachindex(g)
                 ],
                 q_labels = NamedTuple[],
+                q_gamma = symbolic_type[],
             )
         else
             construct_player_kkt_conditions(
@@ -1516,42 +1573,49 @@ function generate_slacked_scholtes_complete_kkt_system(
         ∇L = @timeit TO "symbolic gradient construction" _fast_gradient(L, vars)
 
         σ = SymbolicTracingUtils.make_variables(backend, Symbol("σ̄_$(player)_$(level)"), length(G))
-        σ̂ = SymbolicTracingUtils.make_variables(backend, Symbol("σ̂̄_$(player)_$(level)"), length(Q))
+        ũ = SymbolicTracingUtils.make_variables(backend, Symbol("ũ̄_$(player)_$(level)"), length(Q))
         u = SymbolicTracingUtils.make_variables(backend, Symbol("ū_$(player)_$(level)"), length(G))
-        # All pair columns are recorded innermost first. An upper level's targets can
-        # depend on all lower γ and ϕ, so initialization must use that same order.
+        ŭ = SymbolicTracingUtils.make_variables(backend, Symbol("ŭ̄_$(player)_$(level)"), length(Q))
+        # Each cap ρ𝟙 − Gⱼ ⊙ γⱼ of a lower level j, slacked with this level's σ for Gⱼ: Gⱼ is the
+        # first rows of G, and q_labels holds each cap's row of Gⱼ, q_gamma its γⱼ.
+        Q_slack = ρ .- σ[Int[l.inequality for l in q_labels]] .* q_gamma
+        # The pairs of the level's own inequalities (σ, γ, u) and of its caps (ũ, ϕ, ŭ), each list
+        # recorded innermost first. An upper level's targets can depend on all lower γ and ϕ, so
+        # initialization visits the levels in that order.
         append!(
             pairs,
             (
                 (;
                     slack = length(Σ) + j,
                     multiplier = length(Γ) + j,
-                    u_relaxation = length(U) + j,
+                    relaxation = length(U) + j,
                     label = (; player, level, g_labels[j]...),
                 ) for j in eachindex(G)
             ),
         )
         append!(
-            pairs,
+            lower_pairs,
             (
                 (;
-                    slack = length(Σ) + length(G) + j,
+                    slack = length(Ũ) + j,
                     multiplier = length(Φ) + j,
-                    u_relaxation = 0,
+                    relaxation = length(Ŭ) + j,
                     label = (; kind = :phi_upper, player, level, q_labels[j]...),
                 ) for j in eachindex(Q)
             ),
         )
         append!(Σ, σ)
-        append!(Σ, σ̂)
+        append!(Ũ, ũ)
         append!(slack_expressions, G)
-        append!(slack_expressions, Q)
+        append!(lower_relaxation_expressions, Q_slack)
         append!(Λ, λ)
         append!(Γ, γ)
         append!(Φ, ϕ)
         append!(U, u)
+        append!(Ŭ, ŭ)
 
-        # The exact product of each inherited cap and its multiplier remains an equality.
+        # The product of each inherited cap and its multiplier remains an equality here; only
+        # its own row below is relaxed.
         # Ordinary products newly enter the next Lagrangian as relaxed inequalities.
         F̃ = [F; ∇L; Q .* ϕ]
         G̃ = [G; γ; ϕ]
@@ -1572,7 +1636,7 @@ function generate_slacked_scholtes_complete_kkt_system(
             G = G̃,
             Q = Q̃,
             z = [vars; λ; γ; ϕ],
-            residual = [∇L; G .- σ; σ .* γ .+ u .- ρ; Q .- σ̂; σ̂ .* ϕ; residual],
+            residual = [∇L; G .- σ; σ .* γ .+ u .- ρ; Q_slack .- ũ; ũ .* ϕ .+ ŭ .- ρ; residual],
             levels = vcat(Any[level_record], levels),
             g_labels = [
                 g_labels
@@ -1583,6 +1647,7 @@ function generate_slacked_scholtes_complete_kkt_system(
                 q_labels
                 [(; lower_level = level, inequality = j) for j in eachindex(G)]
             ],
+            q_gamma = [q_gamma; γ],
         )
     end
 
@@ -1598,22 +1663,34 @@ function generate_slacked_scholtes_complete_kkt_system(
 
     @timeit TO "symbolic KKT vector assembly" begin
         F = reduce(vcat, (conditions.residual for conditions in player_kkt_conditions))
-        z = Vector{symbolic_type}(vcat(x, s, Σ, Λ, Γ, Φ, U))
+        z = Vector{symbolic_type}(vcat(x, s, Σ, Λ, Γ, Φ, U, Ũ, Ŭ))
         θ = Vector{symbolic_type}(θ)
-        idx = blockedrange(length.([x, s, Σ, Λ, Γ, Φ, U]))
+        idx = blockedrange(length.([x, s, Σ, Λ, Γ, Φ, U, Ũ, Ŭ]))
         primal_dims = idx[Block(1)] # x
         preference_slack_dims = idx[Block(2)] # s
         interior_point_slack_dims = vcat(idx[Block(3)]) # Σ
+        relaxation_dims = [idx[Block(7)]; idx[Block(8)]; idx[Block(9)]] # U, Ũ, Ŭ
         equality_constraint_dual_dims = vcat(idx[Block(4)]) # Λ
         inequality_constraint_dual_dims = vcat(idx[Block(5)]) # Γ
-        nonnegative_dims = [idx[Block(3)]; idx[Block(5)]; idx[Block(6)]; idx[Block(7)]]
+        nonnegative_dims = [idx[Block(3)]; idx[Block(5)]; idx[Block(6)]; idx[Block(7)]; idx[Block(8)]; idx[Block(9)]] # Σ, Γ, Φ, U, Ũ, Ŭ
+        # Every level's own inequalities, then the caps (label kind :phi_upper).
         complementarity_pairs = NamedTuple[
-            (;
-                slack = idx[Block(3)][p.slack],
-                multiplier = idx[Block(p.u_relaxation == 0 ? 6 : 5)][p.multiplier],
-                u_relaxation = p.u_relaxation == 0 ? 0 : idx[Block(7)][p.u_relaxation],
-                label = p.label,
-            ) for p in pairs
+            [
+                (;
+                    slack = idx[Block(3)][p.slack],
+                    multiplier = idx[Block(5)][p.multiplier],
+                    relaxation = idx[Block(7)][p.relaxation],
+                    label = p.label,
+                ) for p in pairs
+            ]
+            [
+                (;
+                    slack = idx[Block(8)][p.slack],
+                    multiplier = idx[Block(6)][p.multiplier],
+                    relaxation = idx[Block(9)][p.relaxation],
+                    label = p.label,
+                ) for p in lower_pairs
+            ]
         ]
     end
 
@@ -1628,8 +1705,12 @@ function generate_slacked_scholtes_complete_kkt_system(
         inequality_constraint_dual_dims;
         equality_constraint_dual_dims,
         all_equality_stationarity_dual_dims = equality_constraint_dual_dims,
+        relaxation_dims,
         nonnegative_dims,
-        slack_expressions,
+        # One formula per σ, u, ũ and ŭ, in the order of [interior_point_slack_dims; relaxation_dims]: its row
+        # solved for it, so the variable itself is absent. σ = G, u = ρ𝟙 − σ ⊙ γ, ũ = ρ𝟙 − σₖ ⊙ γⱼ (the caps)
+        # and ŭ = ρ𝟙 − ũ ⊙ ϕ (Σ, Γ and U align entry by entry, as do Ũ, Φ and Ŭ).
+        slack_expressions = [slack_expressions; ρ .- Σ .* Γ; lower_relaxation_expressions; ρ .- Ũ .* Φ],
         G_symbolic = reduce(vcat, ([conditions.G; conditions.Q] for conditions in player_kkt_conditions)),
         levels = [conditions.levels for conditions in player_kkt_conditions],
         system = :complete,

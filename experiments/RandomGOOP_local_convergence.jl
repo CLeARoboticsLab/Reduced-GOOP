@@ -85,7 +85,7 @@ start_rng(settings, class_index, rho_index, mode) =
 offset δ drawn uniformly from the ball of `radius` in all of z (a Gaussian direction scaled to `radius · U^(1/d)`,
 as `ReducedGOOP.ball_starts` draws), applied additively, z_k + δ_k, except on the sign box, where it is applied
 relatively, z_k·exp(δ_k). Every start is then positive on the sign box with no redraw, also where `center` is
-close to 0 there (as at a Scholtes solution, whose exact products σ̂ ⊙ ϕ = 0 leave one factor at the boundary),
+close to 0 there (as at a Scholtes solution at small ρ, whose products σ ⊙ γ, ũ ⊙ ϕ ≤ ρ𝟙 leave one factor near 0),
 and the two systems get the same rule.
 """
 function whole_iterate_starts(kkt, center, m; radius, rng)

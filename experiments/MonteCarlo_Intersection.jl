@@ -509,13 +509,13 @@ function build_systems(variant, builders, dynamics, settings)
         )
     end
     reduced_pairs = length(reduced_kkt.complementarity_pairs)
-    reduced_relaxations = count(pair -> pair.u_relaxation != 0, reduced_kkt.complementarity_pairs)
+    reduced_relaxations = count(pair -> pair.relaxation != 0, reduced_kkt.complementarity_pairs)
     metadata = (;
         variant=variant.name,
         objective=(; variant.control_scale, variant.goal_scale),
         # Reduced KKT system: its variables y (x, s, λ, γ, ψ, ϕ), its stationarity and equality rows and
         # its complementarity pairs; then the whole Scholtes system the solver works on: the rows of F, and
-        # the columns of z (y with the slacks σ and σ̂ of the pairs and the relaxations u).
+        # the columns of z (y with the slacks σ and ũ of the pairs and the relaxations u and ŭ).
         reduced=(;
             variables=reduced_kkt.variable_dimension-reduced_pairs-reduced_relaxations,
             equations=reduced_kkt.kkt_dimension-2reduced_pairs,
@@ -1222,11 +1222,11 @@ function fixed_primal_formulation(kkt)
         (;
             slack=p.slack-nx,
             multiplier=p.multiplier-nx,
-            u_relaxation=p.u_relaxation == 0 ? 0 : p.u_relaxation-nx,
+            relaxation=p.relaxation == 0 ? 0 : p.relaxation-nx,
             label=p.label,
         ) for p in kkt.complementarity_pairs
     ]
-    # Reuse the full residual, including its ρ = 0 and u = 0 evaluation.
+    # Reuse the full residual, including its ρ = 0 and u = ũ = ŭ = 0 evaluation.
     # Only the Jacobian columns and the coordinate index sets change.
     system = ReducedGOOP.GOOPKKTSystem(
         F!,
@@ -1239,6 +1239,7 @@ function fixed_primal_formulation(kkt)
         kkt.primal_dims[1:0],                # no primal coordinates among the unknowns
         shift(kkt.preference_slack_dims),
         shift(kkt.interior_point_slack_dims),
+        shift(kkt.relaxation_dims),
         shift(kkt.inequality_constraint_dual_dims),
         shift(kkt.equality_constraint_dual_dims),
         shift(kkt.stationarity_dual_dims),

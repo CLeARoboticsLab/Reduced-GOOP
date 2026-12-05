@@ -11,12 +11,14 @@ complementarity rows.
 The fields, by group:
   - compiled: the residual `K_ρ!(out, z; θ, ρ)`, its sparse Jacobian `∇K_ρ!(J, z; θ, ρ)`, for
     complete and Scholtes systems `slack_targets!(out, z; θ, ρ)`, the expressions that the slacks
-    σ stand for (rows expression − σ = 0), and `K₀!(out, z; θ)`, the unrelaxed residual;
+    σ (rows expression − σ = 0) and the Scholtes relaxations u, ũ and ŭ stand for, each its own
+    row solved for it, and `K₀!(out, z; θ)`, the unrelaxed residual;
   - sizes: `kkt_dimension` (rows of K_ρ), `variable_dimension` (length of z),
     `parameter_dimension` (length of θ);
-  - index sets of z: x, s, σ, γ, λ, ψ, and `nonnegative_dims`, the coordinates the solver keeps
-    positive: σ and γ (and for the Scholtes system ϕ, σ̂ and u). The preference slacks s are not
-    among them: s ≥ 0 is a row of K_ρ, s − σ = 0, like every other inequality;
+  - index sets of z: x, s, σ, γ, λ, ψ, for the Scholtes system its relaxations u, ũ and ŭ
+    (`relaxation_dims`), and `nonnegative_dims`, the coordinates the solver keeps positive: σ and
+    γ (and for the Scholtes system ϕ, u, ũ and ŭ). The preference slacks s are not among them:
+    s ≥ 0 is a row of K_ρ, s − σ = 0, like every other inequality;
   - symbolic: `K_ρ_symbolic`, `z_symbolic`, for complete and Scholtes systems also
     `slack_expressions`, for complete systems `G_symbolic` and `levels`;
   - the tags: `system` (`:reduced` or `:complete`), and `complementarity`,
@@ -51,7 +53,7 @@ and recovers x from the primal block. φ enters only through the stationarity ro
 `drop_higher_order_terms = true` (quasi), every term of ∇Lₖ that would be differentiated
 more than `quasi_order` times (default 2) is set to zero.
 
-For the Scholtes form of the same hierarchy (exact φ rows, ρ homotopy) see
+For the Scholtes form of the same hierarchy (relaxed φ rows, ρ homotopy) see
 `generate_slacked_scholtes_reduced_kkt_system`.
 """
 
@@ -62,7 +64,7 @@ struct GOOPKKTSystem{T1,T2,T3,T4,T5,T6,T7,T8,T9,T10,T11,T12,T13,T14}
     ∇K_ρ!::T2
     "A callable function that computes slack_targets!(out, z; θ, ρ), the slack expressions, in-place for 'out' (complete and Scholtes systems; a no-op otherwise)"
     slack_targets!::T3
-    "A callable function that computes K₀!(out, z; θ), the unrelaxed residual: K_ρ at ρ = 0, and for the Scholtes system with u = 0"
+    "A callable function that computes K₀!(out, z; θ), the unrelaxed residual: K_ρ at ρ = 0, and for the Scholtes system with u = ũ = ŭ = 0"
     K₀!::T4
     "KKT dimension (rows of K_ρ)"
     kkt_dimension::Int
@@ -74,8 +76,10 @@ struct GOOPKKTSystem{T1,T2,T3,T4,T5,T6,T7,T8,T9,T10,T11,T12,T13,T14}
     primal_dims::T5
     "Coordinates of z associated to preference slacks"
     preference_slack_dims::T5
-    "Coordinates of z associated to interior point slacks (in the order of `slack_expressions` when it is given)"
+    "Coordinates of z associated to interior point slacks σ (in the order of `slack_expressions` when it is given)"
     interior_point_slack_dims::T6
+    "Coordinates of z associated to the Scholtes relaxations u, ũ and ŭ, which K₀ sets to zero (in the order of `slack_expressions`, after σ; Scholtes only, empty otherwise)"
+    relaxation_dims::Vector{Int}
     "Coordinates of z associated to inequality constraint duals"
     inequality_constraint_dual_dims::T7
     "Coordinates of z associated to equality constraint duals"
@@ -86,13 +90,13 @@ struct GOOPKKTSystem{T1,T2,T3,T4,T5,T6,T7,T8,T9,T10,T11,T12,T13,T14}
     all_equality_stationarity_dual_dims::T10
     "Coordinates of stationarity duals associated with innermost preferences (reduced system only; empty otherwise)"
     innermost_stationarity_dual_dims::T11
-    "Coordinates of z the solver keeps positive (the sign box): interior point slacks and inequality constraint duals, and for the Scholtes system ϕ, σ̂ and u"
+    "Coordinates of z the solver keeps positive (the sign box): interior point slacks and inequality constraint duals, and for the Scholtes system ϕ, u, ũ and ŭ"
     nonnegative_dims::T12
     "K_ρ in symbolics"
     K_ρ_symbolic::T13
     "z in symbolics"
     z_symbolic::T13
-    "The expressions the interior point slacks stand for, in symbolics (rows expression − σ = 0 of K_ρ; complete systems; empty otherwise)"
+    "The expressions the interior point slacks stand for (rows expression − σ = 0 of K_ρ), then for the Scholtes system those its relaxations stand for (each its own row solved for it), in symbolics, in the order of [interior_point_slack_dims; relaxation_dims] (complete and Scholtes systems; empty otherwise)"
     slack_expressions::T13
     "Every level's inequalities in symbolics (complete systems; empty otherwise)"
     G_symbolic::T13
@@ -103,7 +107,7 @@ struct GOOPKKTSystem{T1,T2,T3,T4,T5,T6,T7,T8,T9,T10,T11,T12,T13,T14}
     "Its complementarity rows: :interior_point (reduced), :exact or :perturbed (complete), or :scholtes (either)"
     complementarity::Symbol
     # Required for the Scholtes system only (empty otherwise): its start, `initialize_scholtes!`, and K₀ read them.
-    "Per complementarity product, (; slack, multiplier, u_relaxation, label): the coordinates of σ (σ̂), γ (ϕ) and u (0 on an exact product), and the kind, player, level, lower level and inequality; in the order of slack_expressions (Scholtes only)"
+    "Per complementarity product, (; slack, multiplier, relaxation, label): the coordinates of σ, γ and u (or ũ, ϕ and ŭ), and the kind (:phi_upper for ũ ⊙ ϕ), player, level, lower level and inequality; every level's own products, then the lower levels' (Scholtes only)"
     complementarity_pairs::Vector{NamedTuple}
     "Per preference slack, the index of its h + s row among `slack_expressions` (Scholtes only)"
     preference_slack_rows::Vector{Int}
@@ -317,8 +321,8 @@ end
 
 """
 Compile the symbolic rows `K_ρ_symbolic(z; θ, ρ)` of a GOOP KKT system into a `GOOPKKTSystem`: the
-residual, its sparse Jacobian w.r.t. z and the slack targets (`slack_expressions`, complete systems
-only), through one compile path, `_compile_kkt_block` (FastDifferentiation by default, as every study
+residual, its sparse Jacobian w.r.t. z and the slack targets (`slack_expressions`, complete and
+Scholtes systems only), through one compile path, `_compile_kkt_block` (FastDifferentiation by default, as every study
 uses).
 `complementarity = :exact` has no relaxation: its functions evaluate at ρ = 0 whatever ρ they are
 given, as the complete systems' container always did.
@@ -336,6 +340,7 @@ function BuildGOOPKKTSystem(
     stationarity_dual_dims = Int[],
     all_equality_stationarity_dual_dims = Int[],
     innermost_stationarity_dual_dims = Int[],
+    relaxation_dims = Int[],
     nonnegative_dims,
     slack_expressions = T[],
     G_symbolic = T[],
@@ -359,8 +364,9 @@ function BuildGOOPKKTSystem(
         (:complete, :scholtes),
     ) ||
         error("Unknown system: system = $system, complementarity = $complementarity.")
-    isempty(slack_expressions) || length(slack_expressions) == length(interior_point_slack_dims) ||
-        error("one slack expression per interior point slack is expected")
+    isempty(slack_expressions) ||
+        length(slack_expressions) == length(interior_point_slack_dims) + length(relaxation_dims) ||
+        error("one slack expression per interior point slack and per relaxation is expected")
     exact = complementarity === :exact
     @timeit TO "KKT executable construction" begin
         f!, J!, J_buffer, (rows, cols) = _compile_kkt_block(
@@ -390,16 +396,20 @@ function BuildGOOPKKTSystem(
             size(J_buffer),
         )
         slack_targets! = (out, z; θ, ρ) -> g!(out, z, θ, exact ? 0.0 : ρ)
-        # K₀ is K_ρ at ρ = 0. The Scholtes system writes σ ⊙ γ ≤ ρ𝟙 as σ ⊙ γ + u − ρ𝟙 = 0 with u ≥ 0,
-        # so its K₀ is K_ρ at ρ = 0 with u = 0: the row is then σ ⊙ γ. The u's coordinates in z come from
-        # complementarity_pairs (Scholtes only; empty otherwise, and then K₀ is just K_ρ at ρ = 0): a
-        # pair's `u_relaxation` is its u in σ ⊙ γ + u − ρ = 0, and 0 for an exact pair σ̂ ⊙ ϕ = 0.
-        u_dims = [pair.u_relaxation for pair in complementarity_pairs if pair.u_relaxation != 0]
-        K₀! = if isempty(u_dims)
+        # K₀ is K_ρ at ρ = 0. The Scholtes system writes σ ⊙ γ ≤ ρ𝟙 as σ ⊙ γ + u − ρ𝟙 = 0, the lower
+        # levels' σₖ ⊙ γₘ ≤ ρ𝟙 as ρ𝟙 − σₖ ⊙ γₘ − ũ = 0, and ũ ⊙ ϕ ≤ ρ𝟙 as ũ ⊙ ϕ + ŭ − ρ𝟙 = 0, with
+        # u, ũ, ŭ ≥ 0, so its K₀ is K_ρ at ρ = 0 with every relaxation zero, u = ũ = ŭ = 0: the rows are
+        # then σ ⊙ γ, σₖ ⊙ γₘ and 0. Their coordinates are `relaxation_dims` (Scholtes only; empty
+        # otherwise, and then K₀ is just K_ρ at ρ = 0).
+        K₀! = if isempty(relaxation_dims)
             (out, z; θ) -> K_ρ!(out, z; θ, ρ = 0.0)
         else
-            z_u_zero = zeros(length(z_symbolic)) # z with u = 0
-            (out, z; θ) -> (z_u_zero .= z; z_u_zero[u_dims] .= 0.0; K_ρ!(out, z_u_zero; θ, ρ = 0.0))
+            z_relaxed_zero = zeros(length(z_symbolic)) # z with u = ũ = ŭ = 0
+            function (out, z; θ)
+                z_relaxed_zero .= z
+                z_relaxed_zero[relaxation_dims] .= 0.0
+                K_ρ!(out, z_relaxed_zero; θ, ρ = 0.0)
+            end
         end
 
         GOOPKKTSystem(
@@ -413,6 +423,7 @@ function BuildGOOPKKTSystem(
             primal_dims,
             preference_slack_dims,
             interior_point_slack_dims,
+            relaxation_dims,
             inequality_constraint_dual_dims,
             equality_constraint_dual_dims,
             stationarity_dual_dims,

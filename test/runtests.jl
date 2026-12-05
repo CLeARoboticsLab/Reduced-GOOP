@@ -112,14 +112,14 @@ include(joinpath(@__DIR__, "problems.jl"))
 
         @testset "unknowns and rows" begin
             k = scholtes_kkt(prob_C)
-            # Per player: level 1 relaxes its g (σ, γ, u) and slacks level 2's product (σ̂, ϕ); level 2 relaxes its g.
-            @test (length(relaxed_pairs(k)), length(exact_pairs(k))) == (2 * 2, 2 * 1)
+            # Per player: level 1 relaxes its g (σ, γ, u) and level 2's product (ũ, ϕ, ŭ); level 2 relaxes its g.
+            @test (length(own_pairs(k)), length(lower_pairs(k))) == (2 * 2, 2 * 1)
             # Rows: the stationarity of x at both levels, then two per pair (its slack row and its product).
             @test k.kkt_dimension == 2 * 2 + 2 * length(k.complementarity_pairs)
-            # Unknowns: x, then per player ψ, σ, γ and u per relaxed pair, σ̂ and ϕ per exact one.
-            @test k.variable_dimension == 2 + 2 * (1 + 3 * 2 + 2 * 1)
-            # K = 2, no equalities: square but for the u's.
-            @test k.variable_dimension - k.kkt_dimension == length(relaxed_pairs(k))
+            # Unknowns: x, then per player ψ, σ, γ and u per own pair, ũ, ϕ and ŭ per lower one.
+            @test k.variable_dimension == 2 + 2 * (1 + 3 * 2 + 3 * 1)
+            # K = 2, no equalities: square but for the u's and ŭ's.
+            @test k.variable_dimension - k.kkt_dimension == length(k.complementarity_pairs)
         end
 
         @testset "explicit prioritized-constraint preference slacks" begin
@@ -146,20 +146,23 @@ include(joinpath(@__DIR__, "problems.jl"))
                     dimensions = [1 + (flags[level] ? 2 : 0) for level in 1:K]
                     inequality_dimensions = [1 + 4count(identity, flags[level:K]) for level in 1:K]
                     labels = [pair.label for pair in k.complementarity_pairs]
-                    relaxed, exact = relaxed_pairs(k), exact_pairs(k)
+                    own, lower = own_pairs(k), lower_pairs(k)
                     @test k.primal_dims == 1:1
                     @test length(k.preference_slack_dims) == 2count(identity, flags)
                     @test k.kkt_dimension == sum(dimensions) + 2length(labels)
-                    @test relaxed == 1:sum(inequality_dimensions) # every level's G, then the lower products
-                    @test length(exact) == sum((level - 1) * inequality_dimensions[level] for level in 2:K)
-                    @test all(l.kind === :phi_upper for l in labels[exact])
+                    @test own == 1:sum(inequality_dimensions) # every level's G, then the lower products
+                    @test length(lower) == sum((level - 1) * inequality_dimensions[level] for level in 2:K)
+                    @test all(l.kind === :phi_upper for l in labels[lower])
 
                     columns = [pair.multiplier for pair in k.complementarity_pairs]
-                    @test allunique(columns[relaxed])
+                    slacks = [pair.slack for pair in k.complementarity_pairs]
+                    @test allunique(columns[own])
                     y = zeros(k.variable_dimension)
                     y[1] = 0.25
                     y[k.preference_slack_dims] .= 0.2 .+ 0.1 .* collect(1:length(k.preference_slack_dims))
-                    y[columns[relaxed]] .= 0.01 .* collect(1:length(relaxed))
+                    y[columns[own]] .= 0.01 .* collect(1:length(own))
+                    # The own slacks σ enter the lower products' targets ρ𝟙 − σₖ ⊙ γₘ, but no stationarity row.
+                    y[slacks[own]] .= 0.3 .+ 0.01 .* collect(1:length(own))
                     # Keeping all policy and phi multipliers zero isolates the direct terms.
                     values = residual(k, y, 0.1)
                     a, b = targets(k, y, 0.1), multipliers(k, y)
@@ -191,21 +194,29 @@ include(joinpath(@__DIR__, "problems.jl"))
                         end
                     end
                     @test k.preference_slack_rows == expected_slack_rows
-                    # Each exact phi pair bounds one lower-level relaxed product, including
-                    # products for h + preference_slack and preference_slack itself.
+                    # Each lower pair bounds one lower-level product, including products for h + preference_slack
+                    # and preference_slack itself, written with its own level's slack σₖ on the row of Gₖ that is
+                    # Gₘ's: the same kind, source level and inequality.
                     inherited_rows = Int[]
-                    for row in exact
-                        source_column = only(findall(!iszero, Ja[row, columns[relaxed]]))
+                    for row in lower
+                        source_column = only(findall(!iszero, Ja[row, columns[own]]))
+                        slack_row = only(findall(!iszero, Ja[row, slacks[own]]))
                         push!(inherited_rows, source_column)
                         @test labels[source_column].level == labels[row].lower_level
-                        @test a[row] ≈ 0.1 - a[source_column] * b[source_column]
+                        @test labels[slack_row].level == labels[row].level
+                        @test labels[slack_row][(:kind, :lower_level, :inequality)] ==
+                              labels[source_column][(:kind, :lower_level, :inequality)]
+                        @test a[slack_row] == a[source_column]
+                        @test a[row] ≈ 0.1 - y[slacks[slack_row]] * b[source_column]
                     end
-                    for row in relaxed
+                    for row in own
                         @test count(==(row), inherited_rows) == labels[row].level - 1
                     end
+                    # The Lagrangian keeps the lower products with Gₘ: ϕᵀ(ρ𝟙 − Gₘ ⊙ γₘ).
+                    source_of = Dict(zip(lower, inherited_rows))
                     # An inherited slack can affect an upper Lagrangian without acquiring
                     # an upper stationarity equation: it is an induced variable there.
-                    y[columns[exact]] .= 0.02
+                    y[columns[lower]] .= 0.02
                     for source in 1:K, component in 1:2, level in 1:(source - 1)
                         flags[source] || continue
                         source_slack = 2count(identity, flags[1:(source - 1)]) + component
@@ -218,7 +229,7 @@ include(joinpath(@__DIR__, "problems.jl"))
                                 first_slack:(first_slack + 1)]]) : (at[1] - 0.5)^2
                             av, bv = targets(k, at, 0.1), multipliers(k, at)
                             objective - sum(av[row] * bv[row] for row in original_rows) -
-                                sum(av[row] * bv[row] for row in phi_rows)
+                                sum((0.1 - av[source_of[row]] * bv[source_of[row]]) * bv[row] for row in phi_rows)
                         end
                         own_pref = only(findall(l -> l.kind === :preference && l.level == level &&
                             l.lower_level == source && l.inequality == component, labels))
@@ -284,7 +295,8 @@ include(joinpath(@__DIR__, "problems.jl"))
                                 (pair.label.inequality == 1 ? 2(x + 0.75) : 0.0)
                         end
                     end
-                    # The slacks on their targets at ρ = 0 (σ = G, σ̂ = −Gₘ ⊙ γₘ), ϕ = 0 and u = 0: a root of K_ρ at ρ = 0.
+                    # The slacks on their targets at ρ = 0 (σ = G, ũ = −σₖ ⊙ γₘ = 0 with σ = 0 here), ϕ = 0 and
+                    # u = ŭ = 0: a root of K_ρ at ρ = 0, as σₖ ⊙ γₘ = Gₘ ⊙ γₘ = 0 once σ = G.
                     a = targets(k, z, 0.0)
                     @test all(>=(0), a) && all(>=(0), multipliers(k, z))
                     z[[pair.slack for pair in pairs]] .= a
@@ -293,7 +305,7 @@ include(joinpath(@__DIR__, "problems.jl"))
                 end
                 cold = scholtes_start(k, [-0.25], 0.1)
                 @test all(>(0), cold[k.preference_slack_dims])
-                @test all(>(0), targets(k, cold, 0.1)[relaxed_pairs(k)])
+                @test all(>(0), targets(k, cold, 0.1)[own_pairs(k)])
                 result = plm_solve(k, [-0.25]; ρ_schedule = 10.0 .^ collect(-2:-1:-10), max_inner_iters = 1000,
                     tol = 1e-7, tol_inner = 1e-11)
                 @test result.status === :solved
@@ -307,7 +319,7 @@ include(joinpath(@__DIR__, "problems.jl"))
                 w0 = scholtes_start(k, result.x, 1e-10; warm = true, eq_cols, eq = result.z[eq_cols], preference_slacks)
                 @test w0[k.primal_dims] == result.x
                 @test all(>(0), w0[k.preference_slack_dims])
-                @test all(>(0), targets(k, w0, 1e-10)[relaxed_pairs(k)])
+                @test all(>(0), targets(k, w0, 1e-10)[own_pairs(k)])
                 @test all(w0[k.preference_slack_dims] .>= preference_slacks)
                 @test w0[k.preference_slack_dims] ≈ preference_slacks atol = 1e-7
                 for invalid_seed in ([1.0], [NaN, 1.0], [1.0, Inf])
@@ -374,9 +386,9 @@ include(joinpath(@__DIR__, "problems.jl"))
                 equality = mE > 0 ? [let m = mE; z -> [z[j] - 0.1j for j in 1:m]; end] : nothing,
                 inequality = mI > 0 ? [let m = mI; z -> [z[j] + 2.0 for j in 1:m]; end] : nothing,
                 z0 = zeros(n))
-            # Each complementarity pair adds its slack and two rows (its slack row and its product), and each
-            # relaxed one also its u: the unknowns beyond the rows are the reduced system's surplus and the u's.
-            excess(k) = k.variable_dimension - k.kkt_dimension - length(relaxed_pairs(k))
+            # Each complementarity pair adds its slack, its relaxation (u or ŭ) and two rows (its slack row and its
+            # product): the unknowns beyond the rows are the reduced system's surplus and the relaxations.
+            excess(k) = k.variable_dimension - k.kkt_dimension - length(k.complementarity_pairs)
             for K in 2:4, n in (2, 4), mE in (0, 1), mI in (1, 2)
                 @test excess(scholtes_kkt(mk(K, n, mE, mI))) == surplus(K, n, mE)
             end
@@ -395,20 +407,22 @@ include(joinpath(@__DIR__, "problems.jl"))
             rho = 0.1
             pairs = k.complementarity_pairs
             @test all(!startswith(string(v), "Gam") for v in k.z_symbolic)
-            @test length(relaxed_pairs(k)) == 2
-            @test length(pairs) == 3 && exact_pairs(k) == [3]
+            @test length(own_pairs(k)) == 2
+            @test length(pairs) == 3 && lower_pairs(k) == [3]
             cols = [pair.multiplier for pair in pairs]
             w = scholtes_start(k, p.z0, rho)
             @test all(>(0), w[k.nonnegative_dims])
             @test all(>(0), w[cols])
             @test targets(k, w, rho)[3] ≈ 0.9rho
-            # exact boundary witness: γ₁ = 0, γ₂ = 1, φ = 1, z = ρ; σ on G (= ρ), σ̂ on ρ − G₂γ₂ (= 0), u = ρ − σ ⊙ γ
+            # boundary witness: γ₁ = 0, γ₂ = 1, φ = 1, z = ρ; σ on G (= ρ), then ũ on ρ − σ₁γ₂ (= 0), which reads σ;
+            # u = ρ − σ ⊙ γ and ŭ = ρ − ũ ⊙ ϕ (= ρ)
             y = zeros(k.variable_dimension)
             y[1] = rho
             y[cols] = [0.0, 1.0, 1.0]
             y[[pair.slack for pair in pairs]] .= targets(k, y, rho)
-            for pair in pairs[relaxed_pairs(k)]
-                y[pair.u_relaxation] = rho - y[pair.slack] * y[pair.multiplier]
+            y[[pair.slack for pair in pairs]] .= targets(k, y, rho)
+            for pair in pairs
+                y[pair.relaxation] = rho - y[pair.slack] * y[pair.multiplier]
             end
             @test norm(residual(k, y, rho)) < 1e-14
             yy = copy(y)
@@ -422,12 +436,25 @@ include(joinpath(@__DIR__, "problems.jl"))
             v = sin.(1.0:(k.variable_dimension))
             h = 1e-6
             @test norm((residual(k, w + h * v, rho) - residual(k, w - h * v, rho)) / (2h) - jacobian(k, w, rho) * v) < 1e-8
-            # K₀ is K_ρ at ρ = 0 with u = 0.
+            # K₀ is K_ρ at ρ = 0 with u = ũ = ŭ = 0: the relaxations are every pair's relaxation and the lower
+            # pairs' slacks.
+            @test sort(k.relaxation_dims) ==
+                  sort([[pair.relaxation for pair in pairs]; [pair.slack for pair in pairs[lower_pairs(k)]]])
             K = zeros(k.kkt_dimension)
             k.K₀!(K, w; θ = θ0)
             wzero = copy(w)
-            wzero[[pair.u_relaxation for pair in pairs[relaxed_pairs(k)]]] .= 0
+            wzero[k.relaxation_dims] .= 0
             @test K == residual(k, wzero, 0.0)
+            # On the sign box, zeroing them only drops nonnegative terms: ‖K₀‖ ≤ ‖K_ρ at ρ = 0‖.
+            @test norm(K) <= norm(residual(k, w, 0.0))
+            # An unrelaxed root shifted by u = ũ = ŭ = ρ𝟙 still has K₀ = 0: the witness at ρ = 0 is one.
+            y0 = zeros(k.variable_dimension)
+            y0[cols] = [0.0, 1.0, 1.0]
+            y0[[pair.slack for pair in pairs[own_pairs(k)]]] .= targets(k, y0, 0.0)[own_pairs(k)]
+            @test norm(residual(k, y0, 0.0)) == 0.0
+            y0[k.relaxation_dims] .= rho
+            k.K₀!(K, y0; θ = θ0)
+            @test norm(K) == 0.0
             # One projected step of every linear solver keeps ϕ (and the rest of the sign box) positive.
             for linear_solver in (:normal, :klu, :ldl)
                 options = RG.ProjectedLMOptions(; ρ_schedule = [rho], max_inner_iters = 1, tol = 0.0, tol_inner = 0.0,
@@ -440,13 +467,14 @@ include(joinpath(@__DIR__, "problems.jl"))
             end
             p3 = sproblem(ni = [1], objectives = [[z -> z[1], z -> z[1], z -> z[1]]], inequality = [z -> [z[1]]], z0 = [1.0])
             k3 = scholtes_kkt(p3)
-            @test length(relaxed_pairs(k3)) == 3
+            @test length(own_pairs(k3)) == 3
             @test length(k3.complementarity_pairs) == 6
-            @test all(pair -> pair.label.kind === :phi_upper && pair.u_relaxation == 0, k3.complementarity_pairs[4:end])
+            @test lower_pairs(k3) == 4:6
             r = plm_solve(k, p.z0; ρ_schedule = [0.1, 0.01], max_inner_iters = 1000, tol = 0.0, tol_inner = 1e-9)
             @test norm(residual(k, r.z, r.ρ)) < 1e-8
             @test r.x[1] ≈ 0.01 atol = 1e-8
-            @test maximum(abs, [r.z[pair.slack] * r.z[pair.multiplier] for pair in pairs[exact_pairs(k)]]) < 1e-8
+            # The lower pair's product is relaxed like the own ones: ũ ⊙ ϕ + ŭ = ρ with ŭ ≥ 0.
+            @test all(pair -> r.z[pair.slack] * r.z[pair.multiplier] <= r.ρ, pairs[lower_pairs(k)])
             @test minimum(r.z[k.nonnegative_dims]) > 0
             single = sproblem(ni = [1], objectives = [[z -> z[1]]], inequality = [z -> [z[1]]], z0 = [1.0])
             r = plm_solve(single)
@@ -454,16 +482,16 @@ include(joinpath(@__DIR__, "problems.jl"))
             emptyprob = sproblem(ni = [1], objectives = [[z -> z[1]^2]], z0 = [1.0])
             r = plm_solve(emptyprob)
             @test r.status === :solved && abs(r.x[1]) < 1e-7
-            # ρ enters the exact pairs' targets ρ𝟙 − Gₘ ⊙ γₘ.
+            # ρ enters the lower pairs' targets ρ𝟙 − σₖ ⊙ γₘ.
             @test targets(k, w, 0.2)[3] - targets(k, w, 0.1)[3] ≈ 0.1
         end
 
         @testset "initialize_scholtes!: the warm and cold starts" begin
             # Warm (a continuation start): s = max(seed, margin, margin − h) with margin = max(s_floor, 0.1ρ),
-            # σ = max(G, s_floor), γ = 0.1ρ / max(σ, ρ), σ̂ = max(ρ𝟙 − Gₘ ⊙ γₘ, min(s_floor, 0.1ρ)),
-            # ϕ = 0.1ρ / max(σ̂, ρ), u = max(ρ − σ ⊙ γ, 1e-6ρ). Cold (the source's start): margin 1 and no seed,
-            # σ = G > 0, γ = 0.1ρ / σ, σ̂ = ρ𝟙 − Gₘ ⊙ γₘ, ϕ = 0.1ρ / σ̂, u likewise. G, ρ𝟙 − Gₘ ⊙ γₘ and h are the
-            # system's slack targets.
+            # σ = max(G, s_floor), γ = 0.1ρ / max(σ, ρ), ũ = max(ρ𝟙 − σₖ ⊙ γₘ, 1e-6ρ), ϕ = 0.1ρ / max(ũ, ρ),
+            # u = max(ρ − σ ⊙ γ, 1e-6ρ), ŭ = max(ρ − ũ ⊙ ϕ, 1e-6ρ). Cold (the source's start): margin 1 and no
+            # seed, σ = G > 0, γ = 0.1ρ / σ, ϕ = 0.1ρ / ũ, and ũ, u and ŭ likewise. G, h and the relaxations'
+            # ρ𝟙 − σₖ ⊙ γₘ, ρ − σ ⊙ γ and ρ − ũ ⊙ ϕ are the system's slack targets.
             prioritized = RG.ParametricGOOP(BlockArray([0.0], [1]), BlockArray(Float64[], [0]);
                 preferences = [Function[(x, t) -> [1 - x[1]], (x, t) -> x[1]^2 / 2, (x, t) -> [x[1] + 2]]],
                 is_prioritized_constraint = [[true, false, true]], equality_constraints = [nothing],
@@ -480,19 +508,25 @@ include(joinpath(@__DIR__, "problems.jl"))
                 h = targets(k, unslacked, ρ)[k.preference_slack_rows]
                 margin = warm ? max(s_floor, 0.1ρ) : 1.0
                 @test z[k.preference_slack_dims] == max.(margin, margin .- h)
-                for j in relaxed_pairs(k)
+                for j in own_pairs(k)
                     pair = pairs[j]
                     σ, γ, target = z[pair.slack], z[pair.multiplier], a[j]
                     @test σ == (warm ? max(target, s_floor) : target)
                     @test γ == (warm ? 0.1ρ / max(σ, ρ) : 0.1 * ρ / σ)
-                    @test z[pair.u_relaxation] == max(ρ - σ * γ, 1e-6ρ)
+                    @test z[pair.relaxation] == max(ρ - σ * γ, 1e-6ρ)
                 end
-                for j in exact_pairs(k)
+                for j in lower_pairs(k)
                     pair = pairs[j]
-                    σ̂, ϕ, target = z[pair.slack], z[pair.multiplier], a[j]
-                    @test σ̂ == (warm ? max(target, min(s_floor, 0.1ρ)) : target)
-                    @test ϕ == (warm ? 0.1ρ / max(σ̂, ρ) : 0.1 * ρ / σ̂)
+                    ũ, ϕ, target = z[pair.slack], z[pair.multiplier], a[j]
+                    @test ũ == max(target, 1e-6ρ)
+                    @test ϕ == (warm ? 0.1ρ / max(ũ, ρ) : 0.1 * ρ / ũ)
+                    @test z[pair.relaxation] == max(ρ - ũ * ϕ, 1e-6ρ)
                 end
+                # Every relaxation sits on its row solved for it, and every product starts at 0.1ρ or less,
+                # so every relaxation at 0.9ρ or more: the floor 1e-6ρ does not bind.
+                relaxation_rows = length(k.interior_point_slack_dims) .+ eachindex(k.relaxation_dims)
+                @test z[k.relaxation_dims] == formulas(k, z, ρ)[relaxation_rows]
+                @test minimum(z[k.relaxation_dims]) >= 0.9ρ * (1 - 1e-12)
                 # The cold start puts every slack on its target: the slack rows of K_ρ hold.
                 warm || @test maximum(abs, residual(k, z, ρ)[slack_rows(k)]) <= 1e-14
             end
@@ -677,6 +711,7 @@ include(joinpath(@__DIR__, "problems.jl"))
                 @test !isempty(s) && isempty(intersect(k.nonnegative_dims, k.preference_slack_dims))
                 # s ≥ 0 has its slack rows: every preference slack minus a slack σ is a row of K_ρ.
                 @test all(v -> any(w -> any(isequal(v - w), k.K_ρ_symbolic), σ), s)
+                @test isempty(k.relaxation_dims)
             end
             @test isempty(reduced.slack_expressions)
             @test (reduced.system, reduced.complementarity) == (:reduced, :interior_point)
@@ -692,13 +727,19 @@ include(joinpath(@__DIR__, "problems.jl"))
                 values = Dict(k.z_symbolic .=> y)
                 @test G ≈ [Symbolics.value(Symbolics.substitute(e, values)) for e in k.slack_expressions]
             end
-            # The Scholtes system's sign box is every complementarity pair's slack and multiplier (σ, γ; σ̂, ϕ) and
-            # the relaxed pairs' u; its s ≥ 0, too, is a slack row.
+            # The Scholtes system's sign box is every complementarity pair's slack, multiplier and relaxation
+            # (σ, γ, u; ũ, ϕ, ŭ); its s ≥ 0, too, is a slack row. Its interior-point slacks are σ only, its
+            # relaxations u, ũ and ŭ, and slack_expressions has a row for each.
             scholtes = RG.generate_slacked_scholtes_reduced_kkt_system(p)
             @test (scholtes.system, scholtes.complementarity) == (:reduced, :scholtes)
             pairs = scholtes.complementarity_pairs
             @test sort(scholtes.nonnegative_dims) == sort([[pair.slack for pair in pairs]; [pair.multiplier for pair in pairs];
-                [pair.u_relaxation for pair in pairs if pair.u_relaxation != 0]])
+                [pair.relaxation for pair in pairs]])
+            @test scholtes.interior_point_slack_dims == [pair.slack for pair in pairs[own_pairs(scholtes)]]
+            @test sort(scholtes.relaxation_dims) ==
+                  sort([[pair.relaxation for pair in pairs]; [pair.slack for pair in pairs[lower_pairs(scholtes)]]])
+            @test length(scholtes.slack_expressions) ==
+                  length(scholtes.interior_point_slack_dims) + length(scholtes.relaxation_dims)
             @test isempty(intersect(scholtes.nonnegative_dims, scholtes.preference_slack_dims))
             σ, s = scholtes.z_symbolic[scholtes.interior_point_slack_dims], scholtes.z_symbolic[scholtes.preference_slack_dims]
             @test all(v -> any(w -> any(isequal(v - w), scholtes.K_ρ_symbolic), σ), s)
@@ -1027,7 +1068,7 @@ end
                         RG.ProjectedLMOptions(; c = 0.0), RG.ProjectedLMOptions(; c = 1.0))
             @test_throws ArgumentError RG.solve(RG.ProjectedLM(), k, θ; options)
         end
-        # Algorithm 5.1 has no rule for the Scholtes system's exact products σ̂ ⊙ ϕ = 0.
+        # PDIP does not take the Scholtes system; ProjectedLM solves it.
         scholtes = RG.generate_slacked_scholtes_reduced_kkt_system(case.problem)
         @test_throws ArgumentError RG.solve(RG.PDIP(), scholtes, θ; z₀ = scholtes_start(scholtes, case.expected, 1.0; θ))
         # Nor for the exact complete system's products σ ⊙ γ = 0.
@@ -1291,7 +1332,7 @@ end
         "ScholtesReducedGOOP.jl's small problems: inactive and active constraints, a coupled game, the ρ schedule, and the quasi form."
 
         @testset "every linear solver: an inactive constraint and a coupled game, inside the sign box with ‖K_ρ‖ falling" begin
-            # Every iterate is positive on nonnegative_dims (σ, γ, ϕ, σ̂, u), and every accepted step lowers ‖K_ρ(z)‖
+            # Every iterate is positive on nonnegative_dims (σ, γ, ϕ, ũ, u, ŭ), and every accepted step lowers ‖K_ρ(z)‖
             # strictly within a stage.
             for prob in (prob_A, prob_single), linear_solver in (:normal, :klu, :ldl)
                 k = scholtes_kkt(prob)
@@ -1580,7 +1621,7 @@ end
         ϕ₂ = only(middle.phi)
         γ₂ = kkt.z_symbolic[[
             pair.multiplier for pair in kkt.complementarity_pairs
-            if pair.u_relaxation != 0 && pair.label.level == 2
+            if pair.label.kind !== :phi_upper && pair.label.level == 2
         ]]
         @test length(γ₂) == 2
         # ∂L₂/∂γ₃ includes the multiplier on γ₃ ≥ 0 and the derivative of ρ − (x + 1)γ₃.
@@ -1589,18 +1630,27 @@ end
         @test length(middle.F) == 4
         @test iszero(Symbolics.expand(Symbolics.derivative(outer.L, outer.lambda[end]) + middle.Q[1] * ϕ₂))
         @test length(outer.phi) == 3
-        @test count(p -> p.u_relaxation == 0, kkt.complementarity_pairs) == 4
+        @test count(p -> p.label.kind === :phi_upper, kkt.complementarity_pairs) == 4
         ρ = 0.1
         start = RG.initialize_scholtes!(
             zeros(kkt.variable_dimension), kkt, Float64[], [0.3], ρ; warm = false,
         )
         targets = zeros(length(kkt.slack_expressions))
         kkt.slack_targets!(targets, start; θ = Float64[], ρ)
-        @test start[kkt.interior_point_slack_dims] ≈ targets
+        @test start[[kkt.interior_point_slack_dims; kkt.relaxation_dims]] ≈ targets
         for p in kkt.complementarity_pairs
-            p.u_relaxation == 0 && continue
             @test 0 < start[p.slack] * start[p.multiplier] < ρ
+            @test start[p.slack] * start[p.multiplier] + start[p.relaxation] ≈ ρ
         end
+        # The interior-point slacks are σ only; K₀ zeroes the relaxations u, ũ and ŭ.
+        pairs = kkt.complementarity_pairs
+        @test kkt.interior_point_slack_dims == [p.slack for p in pairs if p.label.kind !== :phi_upper]
+        @test sort(kkt.relaxation_dims) ==
+              sort([[p.relaxation for p in pairs]; [p.slack for p in pairs if p.label.kind === :phi_upper]])
+        K, zeroed = zeros(kkt.kkt_dimension), copy(start)
+        zeroed[kkt.relaxation_dims] .= 0.0
+        kkt.K₀!(K, start; θ = Float64[])
+        @test K == residual(kkt, zeroed, 0.0)
     end
 end
 
